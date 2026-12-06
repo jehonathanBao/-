@@ -1,85 +1,58 @@
-import {
-  AdjustmentsHorizontalIcon,
-  BellAlertIcon,
-  BookOpenIcon,
-  ChartBarIcon,
-  ChatBubbleLeftRightIcon,
-  ClockIcon,
-  Cog6ToothIcon,
-  CpuChipIcon,
-  HomeIcon,
-  PresentationChartLineIcon,
-  SignalIcon,
-} from "@heroicons/react/24/outline";
-import { NavLink, useLocation } from "react-router-dom";
+import { Link, NavLink, useLocation } from "react-router-dom";
+import { Squares2X2Icon, ChevronDownIcon, ArrowUpRightIcon } from "@heroicons/react/24/outline";
 import RuntimeBoundaryBadge from "./RuntimeBoundaryBadge.jsx";
+import MotionControl from "./MotionControl.jsx";
 
-const menuItems = [
-  { label: "监控首页", path: "/dashboard", aliases: ["/"], icon: HomeIcon },
-  { label: "BTC 合约监控", path: "/contract-whale/btc", aliases: ["/contract-whale"], icon: PresentationChartLineIcon },
-  { label: "ETH 合约监控", path: "/contract-whale/eth", icon: PresentationChartLineIcon },
-  { label: "BTC 现货监控", path: "/spot-monitor/btc", aliases: ["/spot-monitor", "/spot-whale"], icon: ChartBarIcon },
-  { label: "ETH 现货监控", path: "/spot-monitor/eth", icon: ChartBarIcon },
-  { label: "新币合约监控", path: "/new-token-watch", icon: CpuChipIcon },
-  { label: "山寨合约异常", path: "/alt-contract-monitor", icon: SignalIcon },
-  { label: "异常信号", path: "/signals", icon: BellAlertIcon },
-  { label: "信号历史", path: "/history", icon: ClockIcon },
-  { label: "告警规则", path: "/rules", icon: AdjustmentsHorizontalIcon },
-  { label: "使用指南", path: "/usage-guide", icon: BookOpenIcon },
-  { label: "Discord 设置", path: "/discord", icon: ChatBubbleLeftRightIcon },
-  { label: "系统设置", path: "/settings", icon: Cog6ToothIcon },
+const workspaces = [
+  { name: "总览", code: "01", items: [["监控首页", "/dashboard"]] },
+  { name: "合约市场", code: "02", items: [
+    ["BTC 合约监控", "/contract-whale/btc"], ["ETH 合约监控", "/contract-whale/eth"],
+    ["Binance Delta K线", "/binance-orderflow"], ["新币合约监控", "/new-token-watch"],
+    ["山寨合约异常", "/alt-contract-monitor"], ["强平观察", "/liquidation-cascade"],
+  ] },
+  { name: "现货市场", code: "03", items: [["BTC 现货监控", "/spot-monitor/btc"], ["ETH 现货监控", "/spot-monitor/eth"]] },
+  { name: "信号中心", code: "04", items: [["异常信号", "/signals"], ["信号历史", "/history"], ["告警规则", "/rules"]] },
+  { name: "工作区", code: "05", items: [["使用指南", "/usage-guide"], ["Discord 设置", "/discord"], ["系统设置", "/settings"]] },
 ];
+const aliases = { "/": "/dashboard", "/contract-whale": "/contract-whale/btc", "/spot-monitor": "/spot-monitor/btc", "/spot-whale": "/spot-monitor/btc" };
 
-export default function Sidebar({ runtimeBoundary }) {
-  const location = useLocation();
+// Keep the legacy export for route compatibility; the rendered surface is top navigation.
+export default function Sidebar({ runtimeBoundary, showRuntimeBoundary = true }) {
+  const { pathname } = useLocation();
+  const path = aliases[pathname] || pathname;
+  const active = workspaces.find(group => group.items.some(item => item[1] === path)) || workspaces[0];
   return (
-    <aside
-      className="workspace-sidebar contract-sidebar w-full shrink-0 border-b px-3 py-3 lg:sticky lg:top-0 lg:h-screen lg:w-[212px] lg:border-b-0 lg:border-r lg:px-2 lg:py-4"
-      data-testid="workspace-sidebar"
-    >
-      <div className="contract-sidebar-brand mb-3 flex items-center gap-3 px-2 py-2">
-        <span className="contract-sidebar-mark" aria-hidden="true">W</span>
-        <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-slate-500">
-            Whale Desk
-          </p>
-          <h1 className="mt-1 text-sm font-semibold text-slate-100">有毒订单监控</h1>
+    <header className="control-room-chrome" data-testid="workspace-topbar">
+      <a className="terminal-skip-link" href="#workspace-main">跳到主要内容</a>
+      <div className="control-room-masthead">
+        <Link to="/dashboard" className="control-room-brand" aria-label="合约主力监控">
+          <span className="control-room-monogram" aria-hidden="true">
+            <svg viewBox="0 0 36 36" fill="none"><path d="M5 27V10l13-5 13 5v17l-13 5-13-5Z" stroke="currentColor" strokeWidth="1.4"/><path d="M11 24V13l7 8 7-8v11" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round"/></svg>
+          </span>
+          <span><strong>合约主力监控</strong><small>MAIN FORCE <i>/</i> INTELLIGENCE</small></span>
+        </Link>
+        <nav className="control-room-primary-nav" aria-label="主导航">
+          {workspaces.map(group => <Link key={group.code} to={group.items[0][1]} className={active === group ? "is-active" : ""} aria-current={active === group ? "true" : undefined}>
+            <span aria-hidden="true">{group.code}</span>{group.name}
+          </Link>)}
+        </nav>
+        <div className="control-room-tools">
+          <MotionControl />
+          <details className="control-room-directory" key={pathname}>
+            <summary aria-label="全部模块" title="全部模块"><Squares2X2Icon aria-hidden="true"/><span>全部模块</span><ChevronDownIcon aria-hidden="true"/></summary>
+            <nav aria-label="全部模块目录">
+              {workspaces.map(group => <section key={group.code}><h2>{group.name}</h2>{group.items.map(([label, to]) => <Link key={to} to={to}>{label}<ArrowUpRightIcon aria-hidden="true"/></Link>)}</section>)}
+            </nav>
+          </details>
         </div>
       </div>
-
-      <nav aria-label="主导航" className="flex gap-1 overflow-x-auto pb-1 lg:block lg:space-y-0.5 lg:overflow-visible lg:pb-0">
-        {menuItems.map((item) => {
-          const Icon = item.icon;
-          return (
-          <NavLink
-            className={({ isActive }) =>
-              navLinkClass(isActive || item.aliases?.includes(location.pathname))
-            }
-            key={item.path}
-            to={item.path}
-          >
-            <Icon aria-hidden="true" className="h-[17px] w-[17px] shrink-0" />
-            <span>{item.label}</span>
-          </NavLink>
-          );
-        })}
-      </nav>
-
-      <div className="contract-sidebar-health mt-4 hidden border-t px-2 pt-4 text-[10px] lg:block">
-        <div className="flex items-center justify-between gap-3">
-          <span className="uppercase tracking-[0.16em] text-slate-600">Workspace</span>
-        </div>
-        <RuntimeBoundaryBadge runtimeBoundary={runtimeBoundary} showDetail />
+      <div className="control-room-context-bar">
+        <span className="control-room-workspace-code">WORKSPACE <b>{active.code}</b></span>
+        <nav className="control-room-context-nav" aria-label="当前工作区">
+          {active.items.map(([label, to]) => <NavLink key={to} to={to} end className={({ isActive }) => isActive || path === to ? "is-active" : ""} aria-current={path === to ? "page" : undefined}>{label}</NavLink>)}
+        </nav>
+        {showRuntimeBoundary ? <div className="control-room-boundary"><RuntimeBoundaryBadge runtimeBoundary={runtimeBoundary} showDetail /></div> : null}
       </div>
-    </aside>
+    </header>
   );
-}
-
-function navLinkClass(isActive) {
-  return [
-    "contract-sidebar-link flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-md border-l-2 px-2.5 py-2 text-[12px] outline-none transition focus-visible:ring-1 focus-visible:ring-cyan-300/50",
-    isActive
-      ? "border-cyan-300 bg-cyan-300/[0.08] text-slate-100"
-      : "border-transparent text-slate-500 hover:bg-white/[0.035] hover:text-slate-200",
-  ].join(" ");
 }

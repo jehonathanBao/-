@@ -8,6 +8,57 @@ use btc_toxic_flow_monitor_rs::{
 };
 
 #[test]
+fn reading_vpin_does_not_refresh_completed_bucket_source_time() {
+    let mut engine = VpinBucketEngine::new(VpinParams {
+        min_buckets: 1,
+        lookback_buckets: 3,
+        ..VpinParams::default()
+    });
+    engine.on_trade(&trade(1_000, Venue::Binance, AggressorSide::Buy, 100.0));
+    let first = serde_json::to_value(engine.get_state(2_000)).unwrap();
+    let read_later = serde_json::to_value(engine.get_state(900_000)).unwrap();
+
+    assert_eq!(first["sourceTimes"]["latestCompletedBucketEndMs"], 1_000);
+    assert_eq!(
+        read_later["sourceTimes"]["latestCompletedBucketEndMs"],
+        1_000
+    );
+    assert_eq!(read_later["sourceTimes"]["lastTradeAtMs"], 1_000);
+    assert_eq!(read_later["sourceTimes"]["computedAtMs"], 900_000);
+}
+
+#[test]
+fn partial_new_trade_does_not_make_old_completed_vpin_fresh() {
+    let mut engine = VpinBucketEngine::new(VpinParams {
+        min_buckets: 1,
+        lookback_buckets: 3,
+        ..VpinParams::default()
+    });
+    engine.on_trade(&trade(1_000, Venue::Binance, AggressorSide::Buy, 50.0));
+    engine.on_trade(&trade(5_000, Venue::Binance, AggressorSide::Sell, 50.0));
+    engine.on_trade(&trade(900_000, Venue::Binance, AggressorSide::Buy, 1.0));
+    let json = serde_json::to_value(engine.get_state(900_001)).unwrap();
+
+    assert_eq!(json["sourceTimes"]["lastTradeAtMs"], 900_000);
+    assert_eq!(json["sourceTimes"]["latestCompletedBucketEndMs"], 5_000);
+    assert_eq!(json["sourceTimes"]["lookbackStartedAtMs"], 1_000);
+    assert_eq!(json["sourceTimes"]["lookbackDurationMs"], 4_000);
+}
+
+#[test]
+fn no_completed_bucket_has_no_vpin_source_timestamp_and_clear_removes_lineage() {
+    let mut engine = VpinBucketEngine::new(VpinParams::default());
+    engine.on_trade(&trade(1_000, Venue::Binance, AggressorSide::Buy, 1.0));
+    let partial = serde_json::to_value(engine.get_state(2_000)).unwrap();
+    assert!(partial["sourceTimes"]["latestCompletedBucketEndMs"].is_null());
+    assert_eq!(partial["sourceTimes"]["lastTradeAtMs"], 1_000);
+    engine.clear();
+    let cleared = serde_json::to_value(engine.get_state(3_000)).unwrap();
+    assert!(cleared["sourceTimes"]["lastTradeAtMs"].is_null());
+    assert!(cleared["sourceTimes"]["lookbackStartedAtMs"].is_null());
+}
+
+#[test]
 fn large_trade_splits_across_buckets() {
     let mut engine = VpinBucketEngine::new(VpinParams {
         bucket_size_btc: 100.0,

@@ -4,7 +4,9 @@ use crate::{
     config::thresholds::VpinParams,
     types::{
         market::{AggressorSide, NormalizedTrade},
-        vpin::{VpinBucket, VpinDirection, VpinMetrics, VpinState, VpinVenueBreakdown},
+        vpin::{
+            VpinBucket, VpinDirection, VpinMetrics, VpinSourceTimes, VpinState, VpinVenueBreakdown,
+        },
     },
 };
 
@@ -42,6 +44,7 @@ pub struct VpinBucketEngine {
     active_bucket: Option<ActiveBucket>,
     completed_buckets: VecDeque<VpinBucket>,
     next_bucket_id: u64,
+    last_trade_at_ms: Option<i64>,
 }
 
 impl VpinBucketEngine {
@@ -56,6 +59,7 @@ impl VpinBucketEngine {
             active_bucket: None,
             completed_buckets: VecDeque::new(),
             next_bucket_id: 1,
+            last_trade_at_ms: None,
         }
     }
 
@@ -72,12 +76,16 @@ impl VpinBucketEngine {
     pub fn on_trade(&mut self, trade: &NormalizedTrade) -> Vec<VpinBucket> {
         if normalized_symbol(&trade.symbol) != self.symbol
             || !self.params.enabled
+            || trade.ts <= 0
+            || !trade.size_btc.is_finite()
             || trade.size_btc <= 0.0
+            || !trade.price.is_finite()
             || trade.price <= 0.0
         {
             return Vec::new();
         }
 
+        self.last_trade_at_ms = Some(self.last_trade_at_ms.unwrap_or(trade.ts).max(trade.ts));
         let mut remaining = trade.size_btc;
         let mut completed = Vec::new();
 
@@ -94,7 +102,8 @@ impl VpinBucketEngine {
             let fill = remaining.min(available.max(EPSILON));
 
             if let Some(active) = &mut self.active_bucket {
-                active.end_ts = trade.ts;
+                active.start_ts = active.start_ts.min(trade.ts);
+                active.end_ts = active.end_ts.max(trade.ts);
                 active.total_btc += fill;
                 match trade.aggressor_side {
                     AggressorSide::Buy => active.buy_btc += fill,
@@ -210,9 +219,21 @@ impl VpinBucketEngine {
         }
 
         let dominant_direction = dominant_direction(&lookback);
+        let lookback_started_at_ms = lookback.iter().map(|bucket| bucket.start_ts).min();
+        let lookback_ended_at_ms = lookback.iter().map(|bucket| bucket.end_ts).max();
         VpinState {
             symbol: self.symbol.clone(),
             updated_at: now_ts,
+            source_times: VpinSourceTimes {
+                computed_at_ms: now_ts,
+                last_trade_at_ms: self.last_trade_at_ms,
+                latest_completed_bucket_end_ms: latest_bucket.as_ref().map(|bucket| bucket.end_ts),
+                lookback_started_at_ms,
+                lookback_ended_at_ms,
+                lookback_duration_ms: lookback_started_at_ms
+                    .zip(lookback_ended_at_ms)
+                    .map(|(start, end)| end.saturating_sub(start)),
+            },
             metrics: VpinMetrics {
                 symbol: self.symbol.clone(),
                 updated_at: now_ts,
@@ -254,6 +275,7 @@ impl VpinBucketEngine {
         self.active_bucket = None;
         self.completed_buckets.clear();
         self.next_bucket_id = 1;
+        self.last_trade_at_ms = None;
     }
 
     fn new_active_bucket(&mut self, ts: i64) -> ActiveBucket {

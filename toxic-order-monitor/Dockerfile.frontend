@@ -1,4 +1,6 @@
 FROM node:20-alpine AS builder
+ARG SOURCE_REVISION=development
+ENV VITE_GIT_SHA=${SOURCE_REVISION}
 
 WORKDIR /app
 
@@ -9,8 +11,11 @@ COPY . .
 RUN npm run build
 
 FROM nginx:1.27-alpine
+ARG SOURCE_REVISION=development
+LABEL org.opencontainers.image.revision=${SOURCE_REVISION}
 
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY nginx-slow-timing.conf /etc/nginx/conf.d/zz_sre_btc_timing_20261111.conf
 COPY --from=builder /app/dist /usr/share/nginx/html
 
 EXPOSE 5173

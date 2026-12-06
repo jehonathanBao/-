@@ -75,8 +75,9 @@ impl FlowWindowService {
                     event = rx.recv() => {
                         match event {
                             Ok(MarketDataEvent::Trade(trade)) => {
-                                if is_ingress_timestamp_acceptable(trade.ts, now_ms()) {
-                                    trade_buffer.write().add_trade(trade);
+                                let observed_at = now_ms();
+                                if is_ingress_timestamp_acceptable(trade.ts, observed_at) {
+                                    trade_buffer.write().add_trade_at(trade, observed_at);
                                 }
                             }
                             Ok(MarketDataEvent::Book(book)) => {

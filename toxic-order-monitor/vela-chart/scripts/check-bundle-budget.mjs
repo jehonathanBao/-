@@ -1,0 +1,13 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+import assert from 'node:assert/strict';
+const root = fileURLToPath(new URL('../../public/vela/', import.meta.url));
+const html = readFileSync(root + 'index.html', 'utf8');
+const names = [...new Set([...html.matchAll(/(?:src|href)="(\/vela\/assets\/[^"?]+\.js)"/g)].map((match) => match[1]))];
+const chunks = names.map((name) => ({ file: name, gzipBytes: gzipSync(readFileSync(root + name.replace('/vela/', '')), { level: 9 }).length }));
+const summary = { initialChunks: chunks.length, largestInitialGzip: Math.max(...chunks.map((x) => x.gzipBytes)), initialGzipBytes: chunks.reduce((sum, x) => sum + x.gzipBytes, 0), chunks };
+console.log(JSON.stringify(summary));
+assert(chunks.length > 0, 'missing_native_entry');
+assert(summary.largestInitialGzip < 70000, 'large_single_transfer_blocks_cold_start');
+assert(summary.initialGzipBytes < 460000, 'native_initial_budget_exceeded');

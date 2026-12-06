@@ -4,11 +4,14 @@ use crate::contract_whale_monitor::{
     intelligence::liquidity::behavior_for_signal,
     trading::{
         classifier::{classify_direction, setup_type_label, TradingDirection},
+        estimated_reference_range,
         fine_tune::{
             adjusted_trade_score, fine_tune_reject_reason, recalibrated_confidence,
             should_prune_similar_setup,
         },
+        finite_price_move,
         noise_filter::evaluate_tradeability,
+        reference_price_anchor, round2,
         scoring::{confidence_label, score_signal},
     },
     types::{
@@ -35,6 +38,9 @@ pub fn build_trade_ideas(
         let Some(signal) = items.iter().find(|item| item.id == ranked_event.signal_id) else {
             continue;
         };
+        if !crate::contract_whale_monitor::trading::is_v3_strategy_eligible(signal) {
+            continue;
+        }
         let liquidity_behavior = behavior_for_signal(signal);
         let score = adjusted_trade_score(
             signal,
@@ -130,20 +136,20 @@ pub fn build_signal_compression_summary(
 }
 
 fn build_entry_zone(signal: &ContractWhaleSignal) -> ContractWhaleTradingEntryZone {
-    let anchor = signal
-        .order_price_usd
-        .or(signal.current_market_price_usd)
-        .unwrap_or_default();
-    if anchor <= 0.0 {
+    let Some(anchor) = reference_price_anchor(signal) else {
         return ContractWhaleTradingEntryZone::default();
-    }
-    let band_pct = (signal.price_move_pct.unwrap_or(0.18).abs() / 100.0).clamp(0.0010, 0.0035);
-    let low_price = round2(anchor * (1.0 - band_pct));
-    let high_price = round2(anchor * (1.0 + band_pct));
+    };
+    let band_pct = (finite_price_move(signal).unwrap_or(0.18).abs() / 100.0).clamp(0.0010, 0.0035);
+    let Some((low_price, high_price)) = estimated_reference_range(anchor, band_pct) else {
+        return ContractWhaleTradingEntryZone::default();
+    };
     ContractWhaleTradingEntryZone {
         low_price,
         high_price,
-        label: format!("{:.0} - {:.0}", low_price, high_price),
+        label: format!(
+            "估算参考风险带 {:.0} - {:.0}（需确认）",
+            low_price, high_price
+        ),
     }
 }
 
@@ -151,24 +157,27 @@ fn build_invalidation(
     signal: &ContractWhaleSignal,
     direction: TradingDirection,
 ) -> ContractWhaleTradingInvalidation {
-    let anchor = signal
-        .order_price_usd
-        .or(signal.current_market_price_usd)
-        .unwrap_or_default();
-    if anchor <= 0.0 {
+    let Some(anchor) = reference_price_anchor(signal) else {
         return ContractWhaleTradingInvalidation::default();
-    }
+    };
     let distance_pct =
-        ((signal.price_move_pct.unwrap_or(0.20).abs() / 100.0) * 1.35).clamp(0.0025, 0.0080);
+        ((finite_price_move(signal).unwrap_or(0.20).abs() / 100.0) * 1.35).clamp(0.0025, 0.0080);
     let price_level = match direction {
         TradingDirection::Long => round2(anchor * (1.0 - distance_pct)),
         TradingDirection::Short => round2(anchor * (1.0 + distance_pct)),
         TradingDirection::NoTrade => round2(anchor),
     };
+    if !price_level.is_finite() || price_level <= 0.0 {
+        return ContractWhaleTradingInvalidation::default();
+    }
     let reason = match direction {
-        TradingDirection::Long => "跌破主力吸收参考位，说明当前结构支持减弱。",
-        TradingDirection::Short => "重新站回压制参考位上方，说明当前压制结构减弱。",
-        TradingDirection::NoTrade => "当前仅作观察，不构成结构失效线。",
+        TradingDirection::Long => {
+            "下侧估算参考风险边界：按锚定价格及百分比距离估算，需确认，不代表已测量的吸收位。"
+        }
+        TradingDirection::Short => {
+            "上侧估算参考风险边界：按锚定价格及百分比距离估算，需确认，不代表已测量的压制位。"
+        }
+        TradingDirection::NoTrade => "估算参考价位仅供观察，需确认，不构成结构风险边界。",
     };
     ContractWhaleTradingInvalidation {
         price_level,
@@ -186,6 +195,42 @@ fn regime_context_label(market_structure_lite: &ContractWhaleMarketStructureLite
     }
 }
 
-fn round2(value: f64) -> f64 {
-    (value * 100.0).round() / 100.0
+#[cfg(test)]
+mod reference_tests {
+    use super::*;
+
+    fn signal() -> ContractWhaleSignal {
+        serde_json::from_value(serde_json::json!({
+            "id": "intelligence-reference", "ts": 1, "symbol": "BTC", "windowSec": 15,
+            "signalType": "aggressive_buy", "direction": "buy", "severity": "high",
+            "score": 80, "totalVolumeBtc": 1000.0, "netVolumeBtc": 700.0,
+            "totalNotionalUsd": 100000000.0, "dominance": 0.7,
+            "exchanges": [], "dataQuality": 90, "discordEligible": false,
+            "discordSent": false, "discordReason": "read-only-test", "finalResult": "observe",
+            "readOnly": true, "analysisOnly": true, "executionEnabled": false,
+            "orderPriceUsd": 100.0, "currentMarketPriceUsd": 200.0, "priceMovePct": 0.2
+        }))
+        .expect("read-only fixture")
+    }
+
+    #[test]
+    fn intelligence_estimates_use_finite_fallback_and_honest_labels() {
+        let mut signal = signal();
+        signal.order_price_usd = Some(f64::NAN);
+        signal.price_move_pct = Some(f64::INFINITY);
+        let zone = build_entry_zone(&signal);
+        assert_eq!((zone.low_price, zone.high_price), (199.64, 200.36));
+        assert!(zone.label.contains("估算参考风险带"));
+        assert!(zone.label.contains("需确认"));
+        let boundary = build_invalidation(&signal, TradingDirection::Long);
+        assert!(boundary.price_level.is_finite() && boundary.price_level > 0.0);
+        assert!(boundary.reason.contains("估算") && boundary.reason.contains("需确认"));
+        signal.current_market_price_usd = Some(f64::INFINITY);
+        assert!(build_entry_zone(&signal).label.is_empty());
+        assert!(build_invalidation(&signal, TradingDirection::Long)
+            .reason
+            .is_empty());
+        signal.order_price_usd = Some(f64::MAX);
+        assert!(build_entry_zone(&signal).label.is_empty());
+    }
 }

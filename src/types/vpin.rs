@@ -70,7 +70,22 @@ pub struct VpinMetrics {
 #[serde(rename_all = "camelCase")]
 pub struct VpinState {
     pub symbol: String,
+    /// Legacy computation/read time. Source freshness must use `source_times`.
     pub updated_at: i64,
+    #[serde(default)]
+    pub source_times: VpinSourceTimes,
     pub metrics: VpinMetrics,
     pub recent_buckets: Vec<VpinBucket>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VpinSourceTimes {
+    pub computed_at_ms: i64,
+    pub last_trade_at_ms: Option<i64>,
+    pub latest_completed_bucket_end_ms: Option<i64>,
+    /// Volume-clock lookback span; it is not a fixed wall-clock window.
+    pub lookback_started_at_ms: Option<i64>,
+    pub lookback_ended_at_ms: Option<i64>,
+    pub lookback_duration_ms: Option<i64>,
 }

@@ -78,6 +78,21 @@ Expected:
 
 ## Notification Boundary
 
+### Optional personal unread-mention notification
+
+Set `DISCORD_MENTION_USER_ID` to one numeric Discord user ID in the server-local
+`.env` to mention that account on formal alerts. Compose passes this setting to
+the backend. It covers short toxic, TOF, market structure, contract whale,
+spot whale, and hourly buy/sell delta, without changing their webhook routes or
+eligibility gates. Do not put the actual ID in tracked config or frontend output.
+
+Only the outbound HTTP payload includes the mention. Test/preview and dry-run
+paths do not mention anyone or send a webhook. Missing/invalid IDs disable
+mentions without disabling alerts. Explicit `allowed_mentions` allows only the
+configured user and disallows everyone/here, roles, other users, and reply pings.
+The disabled alt-contract module is unchanged. Red badge visibility also depends
+on Discord client settings and leaving the notification unread.
+
 `READ_ONLY=true` remains monitoring-only and must not block Discord / Telegram alerts. Real sends require `DRY_RUN=false`, a configured server-side webhook/token, High/Critical severity, score `>= 80`, and data quality `>= 70`. Keep `DISCORD_AUTO_PUSH_CACHED_ON_BOOT=false` unless you intentionally want cached candidates from before backend boot to be re-evaluated.
 
 Real notification sending is acceptable for this read-only bot, but messages must remain redacted:

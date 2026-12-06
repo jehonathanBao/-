@@ -1,0 +1,1328 @@
+{
+  "disabled": {
+    "analysisOnly": true,
+    "asOfMs": 3800000,
+    "cvd": {
+      "basis": "retained_session_up_to_1h",
+      "endAtMs": 3800000,
+      "points": [],
+      "startAtMs": null,
+      "status": "unavailable"
+    },
+    "enabled": false,
+    "executionEnabled": false,
+    "gapCount": 0,
+    "lastGapAtMs": null,
+    "market": "usd_m_perpetual",
+    "quantityBasis": "aggregate_total_q_including_rpi",
+    "quote": {
+      "mid": 100000.0,
+      "receivedAtMs": 3800000,
+      "source": "binance_public_book_mid",
+      "sourceAtMs": 3800000,
+      "status": "stale"
+    },
+    "readOnly": true,
+    "serverTimeMs": 3800000,
+    "sessionStartedAtMs": null,
+    "symbol": "BTCUSDT",
+    "tape": [],
+    "thresholdVersion": "usd_notional_25k_150k_v1",
+    "thresholds": {
+      "largeFromUsd": 150000.0,
+      "smallBelowUsd": 25000.0
+    },
+    "toxicGate": {
+      "minConfidence": 70.0,
+      "minDataQuality": 70.0,
+      "minScore": 85
+    },
+    "venue": "binance",
+    "version": "btc_desk_v1",
+    "windows": [
+      {
+        "all": {
+          "buyBtc": 0.0,
+          "netBtc": 0.0,
+          "sellBtc": 0.0
+        },
+        "buckets": [
+          {
+            "buyBtc": 0.0,
+            "key": "small",
+            "netBtc": 0.0,
+            "sellBtc": 0.0
+          },
+          {
+            "buyBtc": 0.0,
+            "key": "medium",
+            "netBtc": 0.0,
+            "sellBtc": 0.0
+          },
+          {
+            "buyBtc": 0.0,
+            "key": "large",
+            "netBtc": 0.0,
+            "sellBtc": 0.0
+          }
+        ],
+        "endAtMs": 3800000,
+        "observedDurationMs": 0,
+        "startAtMs": 3740000,
+        "status": "unavailable",
+        "windowSec": 60
+      },
+      {
+        "all": {
+          "buyBtc": 0.0,
+          "netBtc": 0.0,
+          "sellBtc": 0.0
+        },
+        "buckets": [
+          {
+            "buyBtc": 0.0,
+            "key": "small",
+            "netBtc": 0.0,
+            "sellBtc": 0.0
+          },
+          {
+            "buyBtc": 0.0,
+            "key": "medium",
+            "netBtc": 0.0,
+            "sellBtc": 0.0
+          },
+          {
+            "buyBtc": 0.0,
+            "key": "large",
+            "netBtc": 0.0,
+            "sellBtc": 0.0
+          }
+        ],
+        "endAtMs": 3800000,
+        "observedDurationMs": 0,
+        "startAtMs": 3500000,
+        "status": "unavailable",
+        "windowSec": 300
+      },
+      {
+        "all": {
+          "buyBtc": 0.0,
+          "netBtc": 0.0,
+          "sellBtc": 0.0
+        },
+        "buckets": [
+          {
+            "buyBtc": 0.0,
+            "key": "small",
+            "netBtc": 0.0,
+            "sellBtc": 0.0
+          },
+          {
+            "buyBtc": 0.0,
+            "key": "medium",
+            "netBtc": 0.0,
+            "sellBtc": 0.0
+          },
+          {
+            "buyBtc": 0.0,
+            "key": "large",
+            "netBtc": 0.0,
+            "sellBtc": 0.0
+          }
+        ],
+        "endAtMs": 3800000,
+        "observedDurationMs": 0,
+        "startAtMs": 200000,
+        "status": "unavailable",
+        "windowSec": 3600
+      }
+    ]
+  },
+  "fullHour": {
+    "analysisOnly": true,
+    "asOfMs": 3800000,
+    "cvd": {
+      "basis": "retained_session_up_to_1h",
+      "endAtMs": 3800000,
+      "points": [
+        {
+          "allBtc": 0.0,
+          "atMs": 200000,
+          "largeBtc": 0.0
+        },
+        {
+          "allBtc": 30.0,
+          "atMs": 240000,
+          "largeBtc": 40.0
+        },
+        {
+          "allBtc": 75.0,
+          "atMs": 300000,
+          "largeBtc": 100.0
+        },
+        {
+          "allBtc": 120.0,
+          "atMs": 360000,
+          "largeBtc": 160.0
+        },
+        {
+          "allBtc": 165.0,
+          "atMs": 420000,
+          "largeBtc": 220.0
+        },
+        {
+          "allBtc": 210.0,
+          "atMs": 480000,
+          "largeBtc": 280.0
+        },
+        {
+          "allBtc": 255.0,
+          "atMs": 540000,
+          "largeBtc": 340.0
+        },
+        {
+          "allBtc": 300.0,
+          "atMs": 600000,
+          "largeBtc": 400.0
+        },
+        {
+          "allBtc": 345.0,
+          "atMs": 660000,
+          "largeBtc": 460.0
+        },
+        {
+          "allBtc": 390.0,
+          "atMs": 720000,
+          "largeBtc": 520.0
+        },
+        {
+          "allBtc": 435.0,
+          "atMs": 780000,
+          "largeBtc": 580.0
+        },
+        {
+          "allBtc": 480.0,
+          "atMs": 840000,
+          "largeBtc": 640.0
+        },
+        {
+          "allBtc": 525.0,
+          "atMs": 900000,
+          "largeBtc": 700.0
+        },
+        {
+          "allBtc": 570.0,
+          "atMs": 960000,
+          "largeBtc": 760.0
+        },
+        {
+          "allBtc": 615.0,
+          "atMs": 1020000,
+          "largeBtc": 820.0
+        },
+        {
+          "allBtc": 660.0,
+          "atMs": 1080000,
+          "largeBtc": 880.0
+        },
+        {
+          "allBtc": 705.0,
+          "atMs": 1140000,
+          "largeBtc": 940.0
+        },
+        {
+          "allBtc": 750.0,
+          "atMs": 1200000,
+          "largeBtc": 1000.0
+        },
+        {
+          "allBtc": 795.0,
+          "atMs": 1260000,
+          "largeBtc": 1060.0
+        },
+        {
+          "allBtc": 840.0,
+          "atMs": 1320000,
+          "largeBtc": 1120.0
+        },
+        {
+          "allBtc": 885.0,
+          "atMs": 1380000,
+          "largeBtc": 1180.0
+        },
+        {
+          "allBtc": 930.0,
+          "atMs": 1440000,
+          "largeBtc": 1240.0
+        },
+        {
+          "allBtc": 975.0,
+          "atMs": 1500000,
+          "largeBtc": 1300.0
+        },
+        {
+          "allBtc": 1020.0,
+          "atMs": 1560000,
+          "largeBtc": 1360.0
+        },
+        {
+          "allBtc": 1065.0,
+          "atMs": 1620000,
+          "largeBtc": 1420.0
+        },
+        {
+          "allBtc": 1110.0,
+          "atMs": 1680000,
+          "largeBtc": 1480.0
+        },
+        {
+          "allBtc": 1155.0,
+          "atMs": 1740000,
+          "largeBtc": 1540.0
+        },
+        {
+          "allBtc": 1200.0,
+          "atMs": 1800000,
+          "largeBtc": 1600.0
+        },
+        {
+          "allBtc": 1245.0,
+          "atMs": 1860000,
+          "largeBtc": 1660.0
+        },
+        {
+          "allBtc": 1290.0,
+          "atMs": 1920000,
+          "largeBtc": 1720.0
+        },
+        {
+          "allBtc": 1335.0,
+          "atMs": 1980000,
+          "largeBtc": 1780.0
+        },
+        {
+          "allBtc": 1380.0,
+          "atMs": 2040000,
+          "largeBtc": 1840.0
+        },
+        {
+          "allBtc": 1425.0,
+          "atMs": 2100000,
+          "largeBtc": 1900.0
+        },
+        {
+          "allBtc": 1470.0,
+          "atMs": 2160000,
+          "largeBtc": 1960.0
+        },
+        {
+          "allBtc": 1515.0,
+          "atMs": 2220000,
+          "largeBtc": 2020.0
+        },
+        {
+          "allBtc": 1560.0,
+          "atMs": 2280000,
+          "largeBtc": 2080.0
+        },
+        {
+          "allBtc": 1605.0,
+          "atMs": 2340000,
+          "largeBtc": 2140.0
+        },
+        {
+          "allBtc": 1650.0,
+          "atMs": 2400000,
+          "largeBtc": 2200.0
+        },
+        {
+          "allBtc": 1695.0,
+          "atMs": 2460000,
+          "largeBtc": 2260.0
+        },
+        {
+          "allBtc": 1740.0,
+          "atMs": 2520000,
+          "largeBtc": 2320.0
+        },
+        {
+          "allBtc": 1785.0,
+          "atMs": 2580000,
+          "largeBtc": 2380.0
+        },
+        {
+          "allBtc": 1830.0,
+          "atMs": 2640000,
+          "largeBtc": 2440.0
+        },
+        {
+          "allBtc": 1875.0,
+          "atMs": 2700000,
+          "largeBtc": 2500.0
+        },
+        {
+          "allBtc": 1920.0,
+          "atMs": 2760000,
+          "largeBtc": 2560.0
+        },
+        {
+          "allBtc": 1965.0,
+          "atMs": 2820000,
+          "largeBtc": 2620.0
+        },
+        {
+          "allBtc": 2010.0,
+          "atMs": 2880000,
+          "largeBtc": 2680.0
+        },
+        {
+          "allBtc": 2055.0,
+          "atMs": 2940000,
+          "largeBtc": 2740.0
+        },
+        {
+          "allBtc": 2100.0,
+          "atMs": 3000000,
+          "largeBtc": 2800.0
+        },
+        {
+          "allBtc": 2145.0,
+          "atMs": 3060000,
+          "largeBtc": 2860.0
+        },
+        {
+          "allBtc": 2190.0,
+          "atMs": 3120000,
+          "largeBtc": 2920.0
+        },
+        {
+          "allBtc": 2235.0,
+          "atMs": 3180000,
+          "largeBtc": 2980.0
+        },
+        {
+          "allBtc": 2280.0,
+          "atMs": 3240000,
+          "largeBtc": 3040.0
+        },
+        {
+          "allBtc": 2325.0,
+          "atMs": 3300000,
+          "largeBtc": 3100.0
+        },
+        {
+          "allBtc": 2370.0,
+          "atMs": 3360000,
+          "largeBtc": 3160.0
+        },
+        {
+          "allBtc": 2415.0,
+          "atMs": 3420000,
+          "largeBtc": 3220.0
+        },
+        {
+          "allBtc": 2460.0,
+          "atMs": 3480000,
+          "largeBtc": 3280.0
+        },
+        {
+          "allBtc": 2505.0,
+          "atMs": 3540000,
+          "largeBtc": 3340.0
+        },
+        {
+          "allBtc": 2550.0,
+          "atMs": 3600000,
+          "largeBtc": 3400.0
+        },
+        {
+          "allBtc": 2595.0,
+          "atMs": 3660000,
+          "largeBtc": 3460.0
+        },
+        {
+          "allBtc": 2640.0,
+          "atMs": 3720000,
+          "largeBtc": 3520.0
+        },
+        {
+          "allBtc": 2685.0,
+          "atMs": 3780000,
+          "largeBtc": 3580.0
+        },
+        {
+          "allBtc": 2700.0,
+          "atMs": 3800000,
+          "largeBtc": 3600.0
+        }
+      ],
+      "startAtMs": 200000,
+      "status": "fresh"
+    },
+    "enabled": true,
+    "executionEnabled": false,
+    "gapCount": 0,
+    "lastGapAtMs": null,
+    "market": "usd_m_perpetual",
+    "quantityBasis": "aggregate_total_q_including_rpi",
+    "quote": {
+      "mid": 100000.0,
+      "receivedAtMs": 3800000,
+      "source": "binance_public_book_mid",
+      "sourceAtMs": 3800000,
+      "status": "fresh"
+    },
+    "readOnly": true,
+    "serverTimeMs": 3800000,
+    "sessionStartedAtMs": 100000,
+    "symbol": "BTCUSDT",
+    "tape": [
+      {
+        "eventAtMs": 3798000,
+        "id": "3699",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3798000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3796000,
+        "id": "3697",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3796000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3794000,
+        "id": "3695",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3794000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3792000,
+        "id": "3693",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3792000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3790000,
+        "id": "3691",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3790000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3788000,
+        "id": "3689",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3788000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3786000,
+        "id": "3687",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3786000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3784000,
+        "id": "3685",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3784000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3782000,
+        "id": "3683",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3782000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3780000,
+        "id": "3681",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3780000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3778000,
+        "id": "3679",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3778000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3776000,
+        "id": "3677",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3776000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3774000,
+        "id": "3675",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3774000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3772000,
+        "id": "3673",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3772000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3770000,
+        "id": "3671",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3770000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3768000,
+        "id": "3669",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3768000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3766000,
+        "id": "3667",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3766000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3764000,
+        "id": "3665",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3764000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3762000,
+        "id": "3663",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3762000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3760000,
+        "id": "3661",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3760000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3758000,
+        "id": "3659",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3758000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3756000,
+        "id": "3657",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3756000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3754000,
+        "id": "3655",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3754000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3752000,
+        "id": "3653",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3752000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3750000,
+        "id": "3651",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3750000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3748000,
+        "id": "3649",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3748000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3746000,
+        "id": "3647",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3746000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3744000,
+        "id": "3645",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3744000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3742000,
+        "id": "3643",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3742000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3740000,
+        "id": "3641",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3740000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3738000,
+        "id": "3639",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3738000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3736000,
+        "id": "3637",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3736000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3734000,
+        "id": "3635",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3734000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3732000,
+        "id": "3633",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3732000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3730000,
+        "id": "3631",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3730000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3728000,
+        "id": "3629",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3728000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3726000,
+        "id": "3627",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3726000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3724000,
+        "id": "3625",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3724000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3722000,
+        "id": "3623",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3722000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3720000,
+        "id": "3621",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3720000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3718000,
+        "id": "3619",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3718000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3716000,
+        "id": "3617",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3716000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3714000,
+        "id": "3615",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3714000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3712000,
+        "id": "3613",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3712000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3710000,
+        "id": "3611",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3710000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3708000,
+        "id": "3609",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3708000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3706000,
+        "id": "3607",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3706000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3704000,
+        "id": "3605",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3704000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3702000,
+        "id": "3603",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3702000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3700000,
+        "id": "3601",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3700000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3698000,
+        "id": "3599",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3698000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3696000,
+        "id": "3597",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3696000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3694000,
+        "id": "3595",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3694000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3692000,
+        "id": "3593",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3692000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3690000,
+        "id": "3591",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3690000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3688000,
+        "id": "3589",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3688000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3686000,
+        "id": "3587",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3686000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3684000,
+        "id": "3585",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3684000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3682000,
+        "id": "3583",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3682000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3680000,
+        "id": "3581",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3680000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3678000,
+        "id": "3579",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3678000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3676000,
+        "id": "3577",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3676000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3674000,
+        "id": "3575",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3674000,
+        "side": "buy"
+      },
+      {
+        "eventAtMs": 3672000,
+        "id": "3573",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3672000,
+        "side": "buy"
+      }
+    ],
+    "thresholdVersion": "usd_notional_25k_150k_v1",
+    "thresholds": {
+      "largeFromUsd": 150000.0,
+      "smallBelowUsd": 25000.0
+    },
+    "toxicGate": {
+      "minConfidence": 70.0,
+      "minDataQuality": 70.0,
+      "minScore": 85
+    },
+    "venue": "binance",
+    "version": "btc_desk_v1",
+    "windows": [
+      {
+        "all": {
+          "buyBtc": 60.0,
+          "netBtc": 45.0,
+          "sellBtc": 15.0
+        },
+        "buckets": [
+          {
+            "buyBtc": 0.0,
+            "key": "small",
+            "netBtc": 0.0,
+            "sellBtc": 0.0
+          },
+          {
+            "buyBtc": 0.0,
+            "key": "medium",
+            "netBtc": -15.0,
+            "sellBtc": 15.0
+          },
+          {
+            "buyBtc": 60.0,
+            "key": "large",
+            "netBtc": 60.0,
+            "sellBtc": 0.0
+          }
+        ],
+        "endAtMs": 3800000,
+        "observedDurationMs": 60000,
+        "startAtMs": 3740000,
+        "status": "fresh",
+        "windowSec": 60
+      },
+      {
+        "all": {
+          "buyBtc": 300.0,
+          "netBtc": 225.0,
+          "sellBtc": 75.0
+        },
+        "buckets": [
+          {
+            "buyBtc": 0.0,
+            "key": "small",
+            "netBtc": 0.0,
+            "sellBtc": 0.0
+          },
+          {
+            "buyBtc": 0.0,
+            "key": "medium",
+            "netBtc": -75.0,
+            "sellBtc": 75.0
+          },
+          {
+            "buyBtc": 300.0,
+            "key": "large",
+            "netBtc": 300.0,
+            "sellBtc": 0.0
+          }
+        ],
+        "endAtMs": 3800000,
+        "observedDurationMs": 300000,
+        "startAtMs": 3500000,
+        "status": "fresh",
+        "windowSec": 300
+      },
+      {
+        "all": {
+          "buyBtc": 3600.0,
+          "netBtc": 2700.0,
+          "sellBtc": 900.0
+        },
+        "buckets": [
+          {
+            "buyBtc": 0.0,
+            "key": "small",
+            "netBtc": 0.0,
+            "sellBtc": 0.0
+          },
+          {
+            "buyBtc": 0.0,
+            "key": "medium",
+            "netBtc": -900.0,
+            "sellBtc": 900.0
+          },
+          {
+            "buyBtc": 3600.0,
+            "key": "large",
+            "netBtc": 3600.0,
+            "sellBtc": 0.0
+          }
+        ],
+        "endAtMs": 3800000,
+        "observedDurationMs": 3600000,
+        "startAtMs": 200000,
+        "status": "fresh",
+        "windowSec": 3600
+      }
+    ]
+  },
+  "warmingUp": {
+    "analysisOnly": true,
+    "asOfMs": 3800000,
+    "cvd": {
+      "basis": "retained_session_up_to_1h",
+      "endAtMs": 3800000,
+      "points": [
+        {
+          "allBtc": 0.0,
+          "atMs": 3798500,
+          "largeBtc": 0.0
+        },
+        {
+          "allBtc": 2.0,
+          "atMs": 3800000,
+          "largeBtc": 2.0
+        }
+      ],
+      "startAtMs": 3798500,
+      "status": "warming_up"
+    },
+    "enabled": true,
+    "executionEnabled": false,
+    "gapCount": 0,
+    "lastGapAtMs": null,
+    "market": "usd_m_perpetual",
+    "quantityBasis": "aggregate_total_q_including_rpi",
+    "quote": {
+      "mid": 100000.0,
+      "receivedAtMs": 3799000,
+      "source": "binance_public_book_mid",
+      "sourceAtMs": 3799000,
+      "status": "fresh"
+    },
+    "readOnly": true,
+    "serverTimeMs": 3800000,
+    "sessionStartedAtMs": 3798500,
+    "symbol": "BTCUSDT",
+    "tape": [
+      {
+        "eventAtMs": 3798500,
+        "id": "1",
+        "notionalUsd": 200000.0,
+        "price": 100000.0,
+        "quantityBtc": 2.0,
+        "receivedAtMs": 3798500,
+        "side": "buy"
+      }
+    ],
+    "thresholdVersion": "usd_notional_25k_150k_v1",
+    "thresholds": {
+      "largeFromUsd": 150000.0,
+      "smallBelowUsd": 25000.0
+    },
+    "toxicGate": {
+      "minConfidence": 70.0,
+      "minDataQuality": 70.0,
+      "minScore": 85
+    },
+    "venue": "binance",
+    "version": "btc_desk_v1",
+    "windows": [
+      {
+        "all": {
+          "buyBtc": 2.0,
+          "netBtc": 2.0,
+          "sellBtc": 0.0
+        },
+        "buckets": [
+          {
+            "buyBtc": 0.0,
+            "key": "small",
+            "netBtc": 0.0,
+            "sellBtc": 0.0
+          },
+          {
+            "buyBtc": 0.0,
+            "key": "medium",
+            "netBtc": 0.0,
+            "sellBtc": 0.0
+          },
+          {
+            "buyBtc": 2.0,
+            "key": "large",
+            "netBtc": 2.0,
+            "sellBtc": 0.0
+          }
+        ],
+        "endAtMs": 3800000,
+        "observedDurationMs": 1500,
+        "startAtMs": 3740000,
+        "status": "warming_up",
+        "windowSec": 60
+      },
+      {
+        "all": {
+          "buyBtc": 2.0,
+          "netBtc": 2.0,
+          "sellBtc": 0.0
+        },
+        "buckets": [
+          {
+            "buyBtc": 0.0,
+            "key": "small",
+            "netBtc": 0.0,
+            "sellBtc": 0.0
+          },
+          {
+            "buyBtc": 0.0,
+            "key": "medium",
+            "netBtc": 0.0,
+            "sellBtc": 0.0
+          },
+          {
+            "buyBtc": 2.0,
+            "key": "large",
+            "netBtc": 2.0,
+            "sellBtc": 0.0
+          }
+        ],
+        "endAtMs": 3800000,
+        "observedDurationMs": 1500,
+        "startAtMs": 3500000,
+        "status": "warming_up",
+        "windowSec": 300
+      },
+      {
+        "all": {
+          "buyBtc": 2.0,
+          "netBtc": 2.0,
+          "sellBtc": 0.0
+        },
+        "buckets": [
+          {
+            "buyBtc": 0.0,
+            "key": "small",
+            "netBtc": 0.0,
+            "sellBtc": 0.0
+          },
+          {
+            "buyBtc": 0.0,
+            "key": "medium",
+            "netBtc": 0.0,
+            "sellBtc": 0.0
+          },
+          {
+            "buyBtc": 2.0,
+            "key": "large",
+            "netBtc": 2.0,
+            "sellBtc": 0.0
+          }
+        ],
+        "endAtMs": 3800000,
+        "observedDurationMs": 1500,
+        "startAtMs": 200000,
+        "status": "warming_up",
+        "windowSec": 3600
+      }
+    ]
+  }
+}

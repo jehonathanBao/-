@@ -1,0 +1,29 @@
+Use case: ui-mockup. Generate a high-fidelity desktop web app redesign mockup, landscape 1920x1200, straight-on pixel-perfect flat UI screenshot, no device frame, no perspective, no marketing presentation.
+Product is a real Chinese cryptocurrency perpetual market monitoring app named “合约主力监控”. User selected LIGHT professional financial terminal: compact, calm, crystal clear, usable for hours of data reading. Whole-system shell, not only an altcoin page. All key labels in crisp simplified Chinese. This is a concept, clearly print “设计预览 · 演示数据” in the top bar. No company logos beyond a simple outlined M monogram, no trading/order buttons.
+Visual: cool near-white #F4F6F8 canvas, white surfaces, graphite #17212F text, readable slate #566477 secondary text, subtle #DAE0E7 dividers. One muted deep-blue navigation accent #315F91. Teal #087F73 for buying/positive, rose #BC4058 for selling/negative. Restrained grade badges C slate, B ochre, A orange, S crimson, always letter and text. Flat analytic console, not card-heavy, no gradients, no glow, no particle/3D ornaments, no rounded pills everywhere. Chinese sans-serif like PingFang/YaHei, 14px readable body, tabular aligned numbers, title 26px, thin separators, 6px corner radius. Practical dense spacing.
+
+Layout:
+Permanent narrow left sidebar approx 205px, with simple small consistent outline icons. Brand at top; selected “BTC 合约监控” on pale blue block with thin blue left line. Sidebar has grouped nav:
+“总览” / “市场总览”
+“合约市场” / “BTC 合约监控” / “ETH 合约监控” / “订单流与资金费率” / “山寨合约异常” / “新币合约监控” / “强平观察”
+“现货市场” / “BTC 现货” / “ETH 现货”
+“信号中心” / “异常信号” / “信号历史”
+bottom “告警与通知” / “系统与资源” / “使用指南”.
+Short horizontal topbar above content: breadcrumb “合约市场 / BTC 合约监控”, on right “设计预览 · 演示数据” and “UTC+8”.
+Main content 16px margins. Title row “BTC 合约监控” followed small subtitle “主动成交 · 价格响应 · 持仓变化”; right muted text “数据更新于 22:08:59” and dropdown “紧凑视图”.
+Single continuous metric strip divided by vertical fine lines with 4 metrics, no detached big cards:
+最新价格 $81,246.8; 主动买入 1,208 BTC teal; 主动卖出 1,836 BTC rose; 净主动成交 −628 BTC rose. Each small context “60 秒窗口” where meaningful.
+Upper main panel about 255px high “主动买卖压力” with paired compact horizontal bars or a 24-sample flat chart that clearly compares 买入 and 卖出 per recent 60 second observation. Teal and rose, visible legend, time ticks 22:05,22:06,22:07,22:08. It is NOT a candlestick chart, not a fictitious 3D data field. Subtitle “最近 24 次观测 · 重叠窗口不可累加”. Right side of this same panel narrow evidence column with “市场证据”, “价格变化 −0.24%”, “持仓变化 −0.09%”, “数据来源 Binance”, “数据状态 正常”, all compact clearly aligned label/value.
+Below panel a large data table “合约事件”, count “已加载 29 条”, inline tabs “全部 / S / A / B / C” where 全部 selected; compact filter row “方向 全部”, “窗口 全部”, “推送 全部”, search “搜索事件”.
+Table columns “时间”, “等级”, “事件 / 核心原因”, “净主动成交”, “价格 Δ”, “持仓 Δ”, “推送”.
+Rows approx 60px, enough 6 visible rows:
+22:08:59 | S 强冲击 | 卖方冲击 / 主动卖出显著增加 | −812 BTC | −0.24% | −0.09% | 已送达
+22:05:37 | A 高影响 | 主动买压 / 买方成交集中 | +518 BTC | +0.06% | +0.64% | 已送达
+21:59:10 | B 中影响 | 主动卖压 / 卖出量异常增加 | −426 BTC | −0.12% | +0.18% | 未达到推送条件
+21:52:59 | S 强冲击 | 成交流异常 / 方向证据不足 | +4,179 BTC | +2.45% | +0.26% | 等待确认
+21:49:20 | C 早期异动 | 成交放大 / 等待更多证据 | +185 BTC | +0.03% | — | 仅展示
+21:43:18 | B 中影响 | 主动买压 / 买方成交增加 | +378 BTC | +0.11% | −0.12% | 已送达
+These are only illustrative demo values, no claim of current live data. First row selected subtle pale blue, no full-row saturated colors.
+Right pinned detail pane around 315px wide, beside chart and table occupying right end of content, white background and thin left divider. Heading “事件详情” close X; large “S 强冲击”; subtitle “卖方冲击”; explicit “方向：偏卖”, “评级：已确认”, “22:08:59 · BTC · 60 秒”. Small sections “核心证据” showing aligned “净主动卖出 812 BTC”, “成交异常 3.2 倍”, “价格变化 −0.24%”; “推送状态” with “已送达” and small check icon; expandable “完整指标与原始证据”. Simple compact mini timeline “首次出现 22:08:12”, “评级确认 22:08:59”, “通知送达 22:09:01”. Bottom text “公开成交证据，不代表账户识别”.
+Table bottom shows “每页 50 条” and pagination previous/1/next.
+Entire screen clear hierarchy, precisely aligned baseline/grid. Sidebar fits all labels without clipping. White and cool grey dominate, not blue-tinted all text. No huge headings, no redundant uppercase English prose, no empty filler, no decorative illustrations. All data explicitly design demo. Make it look like a carefully designed real desktop financial analytics terminal.

@@ -91,9 +91,21 @@ impl VpinService {
                         let completed = engine.write().on_trade(&trade);
                         if persist_buckets {
                             if let Some(store) = &store {
-                                for bucket in completed {
-                                    if let Err(err) = store.insert_bucket(&bucket) {
-                                        tracing::warn!("failed to persist vpin bucket: {err}");
+                                if !completed.is_empty() {
+                                    let writer = store.clone();
+                                    // Keep one batch in flight, with the original independent
+                                    // commits and continue-on-SQL-error behavior. Once submitted,
+                                    // the complete batch may finish after consumer cancellation.
+                                    let result = tokio::task::spawn_blocking(move || {
+                                        for bucket in completed {
+                                            if let Err(err) = writer.insert_bucket(&bucket) {
+                                                tracing::warn!("failed to persist vpin bucket: {err}");
+                                            }
+                                        }
+                                    }).await;
+                                    if result.is_err() {
+                                        tracing::warn!("vpin_persistence_worker_failed");
+                                        break;
                                     }
                                 }
                             }
@@ -117,11 +129,11 @@ impl VpinService {
     }
 
     pub fn get_state(&self) -> VpinState {
-        let adjusted = self
-            .regime_manager
-            .adjusted_vpin_params(&self.base_params);
+        let adjusted = self.regime_manager.adjusted_vpin_params(&self.base_params);
         let mut engine = self.engine.write();
         engine.apply_threshold_params(&adjusted);
+        // The read time only stamps computation; the engine preserves completed-
+        // bucket and last-trade source clocks independently in `source_times`.
         engine.get_state(now_ms())
     }
 

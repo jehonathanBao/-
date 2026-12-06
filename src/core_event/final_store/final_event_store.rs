@@ -10,6 +10,15 @@ use crate::normalization::market_impact::{MarketImpactBaseline, MarketImpactNorm
 #[serde(rename_all = "camelCase")]
 pub struct FinalEvent {
     pub event_id: String,
+    /// Stable V3 identity. `event_id` is the page/projection identifier;
+    /// these fields make the episode and all source aliases explicit to API
+    /// consumers so a lifecycle update cannot create a second rating.
+    #[serde(default)]
+    pub episode_id: String,
+    #[serde(default)]
+    pub projection_event_id: Option<String>,
+    #[serde(default)]
+    pub source_event_ids: Vec<String>,
     pub symbol: String,
     pub event_type: String,
     pub start_time: i64,
@@ -23,6 +32,27 @@ pub struct FinalEvent {
     pub normalized_score: f64,
     pub normalized_strength: String,
     pub impact_level: String,
+    #[serde(default)]
+    pub impact_grade: String,
+    #[serde(default)]
+    pub impact_grade_state: String,
+    #[serde(default)]
+    pub impact_grade_version: Option<String>,
+    #[serde(default)]
+    pub impact_reason_codes: Vec<String>,
+    #[serde(default)]
+    pub assessment_status: String,
+    #[serde(default)]
+    pub impact_evidence: Option<serde_json::Value>,
+    #[serde(default)]
+    pub behavior_assessment:
+        Option<crate::contract_whale_monitor::behavior_assessment::ContractWhaleBehaviorAssessment>,
+    #[serde(default)]
+    pub multi_horizon_impact: Option<
+        crate::contract_whale_monitor::impact_forecast::ContractWhaleMultiHorizonImpactForecast,
+    >,
+    #[serde(default)]
+    pub relative_rank: Option<usize>,
     pub signal_level: String,
     pub signal_label: String,
     pub total_volume_btc: f64,
@@ -179,6 +209,31 @@ impl FinalEvent {
         impact: MarketImpactNormalization,
         context: VolumeDisplayContext,
     ) -> Self {
+        let mut canonical_signal = signal.clone();
+        if signal.impact_grade_version.is_none()
+            || !matches!(signal.impact_level.as_deref(), Some("S" | "A" | "B" | "C"))
+            || !(assessment_status_from_signal(signal) == "graded"
+                || signal.impact_grade_state.as_deref() == Some("provisional")
+                    && assessment_status_from_signal(signal) == "assessment_pending")
+        {
+            crate::contract_whale_monitor::impact_grade::apply_unavailable_impact_assessment_to_signal(
+                &mut canonical_signal,
+                signal.impact_grade_version.as_deref().unwrap_or(crate::contract_whale_monitor::impact_grade::CONTRACT_EVENT_IMPACT_GRADE_VERSION),
+                signal.impact_reason_codes.first().map(String::as_str).unwrap_or("v3_assessment_unavailable"),
+            );
+            // A real assessment can be UNRATED while still carrying useful
+            // missing-evidence reasons and the money policy it evaluated.
+            // Preserve that evidence without restoring a rejected grade.
+            if signal.impact_level.as_deref() == Some("UNRATED")
+                && signal.impact_grade_state.as_deref() == Some("evidence_insufficient")
+                && signal.impact_grade_version.is_some()
+                && signal.impact_evidence.is_some()
+            {
+                canonical_signal.impact_evidence = signal.impact_evidence.clone();
+                canonical_signal.impact_reason_codes = signal.impact_reason_codes.clone();
+            }
+        }
+        let signal = &canonical_signal;
         let mut source_signal_ids = vec![signal.id.clone()];
         for id in &signal.merged_from {
             if !id.is_empty() && !source_signal_ids.iter().any(|existing| existing == id) {
@@ -191,8 +246,25 @@ impl FinalEvent {
         } else {
             signal.event_lifecycle.event_id.clone()
         };
+        // Impact grade is event-owned. Page-cohort normalization is presentation
+        // metadata only and must not rewrite the persisted business grade.
+        let stable_impact_level = signal
+            .impact_level
+            .clone()
+            .unwrap_or_else(|| impact.impact_level.clone());
+        let stable_signal_level = signal
+            .signal_level
+            .clone()
+            .unwrap_or_else(|| impact.signal_level.clone());
+        let stable_signal_label = signal
+            .signal_label
+            .clone()
+            .unwrap_or_else(|| impact.signal_label.clone());
         Self {
-            event_id,
+            event_id: event_id.clone(),
+            episode_id: event_id.clone(),
+            projection_event_id: Some(event_id),
+            source_event_ids: source_signal_ids.clone(),
             symbol: signal.symbol.clone(),
             event_type: signal_type_key(signal.signal_type).to_string(),
             start_time: signal.event_lifecycle.start_time,
@@ -200,16 +272,33 @@ impl FinalEvent {
             status: event_status_key(signal.event_lifecycle.status).to_string(),
             window_sec: signal.window_sec,
             raw_volume: impact.raw_volume,
-            // Tape badges use page-cohort relative impact so large events on a
-            // high-volume stream are not all labeled S against the detector baseline.
-            impact_score: impact.impact_score,
-            z_score: impact.z_score,
-            percentile: impact.percentile,
-            normalized_score: impact.normalized_score,
-            normalized_strength: impact.normalized_strength,
-            impact_level: impact.impact_level,
-            signal_level: impact.signal_level,
-            signal_label: impact.signal_label,
+            impact_score: signal.impact_score.unwrap_or_default(),
+            z_score: signal.impact_z_score.unwrap_or_default(),
+            percentile: signal.percentile_level.unwrap_or_default(),
+            normalized_score: signal.impact_score.unwrap_or_default().clamp(0.0, 1.0),
+            normalized_strength: signal
+                .normalized_strength
+                .clone()
+                .unwrap_or_else(|| "PENDING".into()),
+            impact_level: stable_impact_level,
+            impact_grade: signal
+                .impact_level
+                .clone()
+                .unwrap_or_else(|| impact.impact_level.clone()),
+            impact_grade_state: signal
+                .impact_grade_state
+                .clone()
+                .unwrap_or_else(|| "evidence_insufficient".to_string()),
+            impact_grade_version: signal.impact_grade_version.clone(),
+            impact_reason_codes: signal.impact_reason_codes.clone(),
+            assessment_status: assessment_status_from_signal(signal),
+            impact_evidence: signal.impact_evidence.as_ref()
+                .and_then(|evidence| serde_json::to_value(evidence).ok()),
+            behavior_assessment: None,
+            multi_horizon_impact: signal.multi_horizon_impact.clone(),
+            relative_rank: None,
+            signal_level: stable_signal_level,
+            signal_label: stable_signal_label,
             total_volume_btc: signal.total_volume_btc,
             volume: signal.total_volume_btc,
             net_volume: signal.net_volume_btc,
@@ -253,6 +342,31 @@ impl FinalEvent {
         self.is_lifecycle_accumulated = context.is_lifecycle_accumulated();
         self
     }
+}
+
+fn assessment_status_from_signal(signal: &ContractWhaleSignal) -> String {
+    let reason = signal.impact_reason_codes.first().map(String::as_str);
+    if reason == Some("v3_assessment_failed") {
+        return "assessment_failed".to_string();
+    }
+    if reason == Some("evidence_missing") {
+        return "evidence_missing".to_string();
+    }
+    if reason == Some("historical_baseline_unavailable") {
+        return "historical_baseline_unavailable".to_string();
+    }
+    if reason == Some("baseline_warming_up") {
+        return "baseline_warming_up".to_string();
+    }
+    if signal.impact_grade_state.as_deref() == Some("confirmed") {
+        return "graded".to_string();
+    }
+    if signal.impact_grade_state.as_deref() == Some("provisional")
+        || reason == Some("v3_assessment_unavailable")
+    {
+        return "assessment_pending".to_string();
+    }
+    "baseline_insufficient".to_string()
 }
 
 pub fn build_volume_display_meta(
@@ -346,6 +460,7 @@ fn unique_source_exchanges(signal: &ContractWhaleSignal) -> Vec<String> {
 fn merged_windows_from_signal_ids(signal_ids: &[String], fallback_window_sec: u64) -> Vec<u64> {
     let windows: BTreeSet<u64> = signal_ids
         .iter()
+        .filter(|signal_id| !signal_id.starts_with("cwm-process:"))
         .filter_map(|signal_id| signal_id.split(':').nth(2))
         .filter_map(|window| window.parse::<u64>().ok())
         .chain(std::iter::once(fallback_window_sec))
@@ -465,7 +580,11 @@ mod tests {
 
     #[test]
     fn final_event_exposes_volume_semantics_fields() {
-        let signal = sample_signal();
+        let mut signal = sample_signal();
+        signal.impact_grade_state = Some("confirmed".into());
+        signal.impact_grade_version = Some(
+            crate::contract_whale_monitor::impact_grade::CONTRACT_EVENT_IMPACT_GRADE_VERSION.into(),
+        );
         let final_event = FinalEvent::from_contract_signal_with_impact(
             &signal,
             MarketImpactNormalization {
@@ -501,14 +620,144 @@ mod tests {
         assert_eq!(final_event.merged_windows_sec, vec![5, 15]);
         assert_eq!(final_event.buy_volume_btc, Some(1_830.0));
         assert_eq!(final_event.sell_volume_btc, Some(2_450.0));
-        // Tape keeps the page-cohort normalization passed in ("A"), not detector "S".
-        assert_eq!(final_event.impact_level, "A");
-        assert_eq!(final_event.signal_level, "L3");
-        assert_eq!(final_event.signal_label, "HIGH IMPACT EVENT");
+        // Tape keeps the event-owned detector grade, not page-cohort normalization.
+        assert_eq!(final_event.impact_level, "S");
+        assert_eq!(final_event.signal_level, "S");
+        assert_eq!(final_event.signal_label, "SHOCK IMPACT EVENT");
+    }
+
+    fn canonical_assessment(
+    ) -> crate::contract_whale_monitor::impact_grade::ContractEventImpactAssessment {
+        use crate::contract_whale_monitor::{impact_grade::*, ContractWhaleRuntimeConfig};
+        let mut episode: ContractImpactEpisode = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/contract_whale_impact/ordinary-2026-07.json"
+        ))
+        .unwrap();
+        episode.total_volume_btc = 3_000.0;
+        episode.total_notional_usd = 190_000_000.0;
+        episode.peak_abs_price_move_pct = Some(0.6);
+        episode.robust_percentile = Some(99.5);
+        episode.robust_z = Some(4.5);
+        assess_contract_impact_episode(
+            &episode,
+            &ContractWhaleRuntimeConfig::default(),
+            episode.end_time_ms,
+        )
+    }
+
+    #[test]
+    fn canonical_grade_projection_never_falls_back_to_cohort_or_legacy_s() {
+        let signal = sample_signal();
+        let event = FinalEvent::from_contract_signal(&signal);
+        assert_eq!(event.impact_grade, "UNRATED");
+        assert_eq!(event.impact_level, "UNRATED");
+        assert_eq!(event.signal_level, "N/A");
+    }
+
+    #[test]
+    fn canonical_grade_routes_and_nested_signal_keep_a_with_forecast_c_and_unavailable_with_s() {
+        use crate::contract_whale_monitor::{impact_forecast::build_forecast, impact_grade::*};
+        use crate::{
+            api::contract_event_routes::decorate_v3_final_events,
+            storage::{ContractEventGradeRepo, SqliteStore},
+        };
+        let path =
+            std::env::temp_dir().join(format!("canonical-grade-{}.sqlite", uuid::Uuid::new_v4()));
+        {
+            let store = SqliteStore::open(path.to_str().unwrap()).unwrap();
+            store.migrate().unwrap();
+            let repo = ContractEventGradeRepo::new(store.clone());
+            let mut signal = sample_signal();
+            let mut value = canonical_assessment();
+            value.event_id = signal.event_lifecycle.event_id.clone();
+            value.episode_id = value.event_id.clone();
+            value.evidence.baseline_context = Some(ImpactBaselineContext {
+                window_sec: signal.window_sec,
+                threshold_profile: signal.threshold_profile.clone(),
+                required_samples: 10_000,
+                lookback_from_ms: signal.ts - 14 * 86_400_000,
+                lookback_to_ms: signal.ts - 1,
+                policy_version: IMPACT_BASELINE_POLICY_VERSION.into(),
+            });
+            assert_eq!(value.grade, ContractEventImpactGrade::A);
+            // Projection fixture: a stored BTC behavior A must remain independent
+            // of forecasts. Rule-derived A is covered by behavior-grade tests.
+            value=crate::contract_whale_monitor::behavior_grade::assess_btc_behavior_grade(&value,&signal,&[],signal.ts+1);
+            value.grade=ContractEventImpactGrade::A;value.state=ImpactGradeState::Confirmed;
+            value.status=AssessmentStatus::Graded;
+            value.reason_codes=vec!["btc_behavior_confirmed_independent_execution".into()];
+            repo.upsert_assessment(&value, signal.ts).unwrap();
+            let mut forecast = build_forecast(&signal, &[], &[], signal.ts);
+            forecast.impact_grade = "C".into();
+            signal.multi_horizon_impact = Some(forecast);
+            let mut items = vec![FinalEvent::from_contract_signal(&signal)];
+            decorate_v3_final_events(Some(&store), &mut items);
+            assert_eq!(items[0].impact_grade, "A");
+            assert_eq!(items[0].source_signal.impact_level.as_deref(), Some("A"));
+            assert_eq!(
+                items[0]
+                    .source_signal
+                    .multi_horizon_impact
+                    .as_ref()
+                    .unwrap()
+                    .impact_grade,
+                "C"
+            );
+
+            value.state = ImpactGradeState::EvidenceInsufficient;
+            value.status = AssessmentStatus::EvidenceMissing;
+            value.reason_codes = vec!["evidence_missing".into()];
+            repo.upsert_assessment(&value, signal.ts + 1).unwrap();
+            signal.multi_horizon_impact.as_mut().unwrap().impact_grade = "S".into();
+            items[0] = FinalEvent::from_contract_signal(&signal);
+            decorate_v3_final_events(Some(&store), &mut items);
+            assert_eq!(items[0].impact_grade, "UNRATED");
+            assert_eq!(items[0].assessment_status, "evidence_missing");
+            assert_eq!(
+                items[0].source_signal.impact_level.as_deref(),
+                Some("UNRATED")
+            );
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn main_force_canonical_notifier_enforces_quality_status_not_legacy_rank() {
+        use crate::contract_whale_monitor::{discord_notifier::*, impact_grade::*};
+        let settings = ContractWhaleDiscordSettings::dry_run_for_tests();
+        let cooldown = ContractWhaleDiscordCooldownStore::new();
+        let mut signal = sample_signal();
+        signal.severity = ContractWhaleSeverity::High;
+        signal.score = 80;
+        signal.data_quality = 70;
+        let value = canonical_assessment();
+        let check = |signal: &ContractWhaleSignal, value: &ContractEventImpactAssessment| {
+            evaluate_contract_whale_discord_v3_gate(&settings, signal, value, &cooldown, signal.ts)
+        };
+        assert!(check(&signal, &value).allowed);
+        for case in 0..4 {
+            let mut invalid = signal.clone();
+            let mut assessment = value.clone();
+            match case {
+                0 => invalid.score = 79,
+                1 => invalid.data_quality = 69,
+                2 => invalid.severity = ContractWhaleSeverity::Medium,
+                _ => assessment.status = AssessmentStatus::EvidenceMissing,
+            }
+            assert_eq!(
+                check(&invalid, &assessment).allowed,
+                matches!(case, 0 | 2),
+                "case {case}"
+            );
+        }
+        cooldown.record_sent(&signal, signal.ts);
+        assert_eq!(check(&signal, &value).reason, "duplicate");
     }
 
     fn sample_signal() -> ContractWhaleSignal {
         ContractWhaleSignal {
+            sustained_flow: None,
+            passive_execution: None,
             id: "contract-whale:BTC:15:1700000000000:buy".to_string(),
             ts: 1_700_000_000_000,
             symbol: "BTC".to_string(),
@@ -600,6 +849,11 @@ mod tests {
             normalized_strength: Some("EXTREME".to_string()),
             impact_score: Some(9.4),
             impact_z_score: Some(9.4),
+            impact_grade_state: None,
+            impact_grade_version: None,
+            impact_reason_codes: Vec::new(),
+            impact_evidence: None,
+            multi_horizon_impact: None,
             multi_exchange_confirmed: true,
             liquidation_suspected: true,
             liquidation_long_btc: 420.0,
@@ -704,6 +958,8 @@ mod tests {
                     reason: "short squeeze cluster".to_string(),
                 }],
                 flow_attribution: ContractWhaleForcedFlowAttribution {
+                    unknown_pct: 0.54,
+                    semantics: "sampled_liquidation_to_flow_ratio_not_participant_shares".into(),
                     whale_pct: 0.42,
                     retail_pct: 0.12,
                     liquidation_pct: 0.46,
@@ -731,6 +987,8 @@ mod tests {
                 interpretation: "市场主要由主动资金流驱动。".to_string(),
             },
             event_lifecycle: ContractWhaleEventLifecycle {
+                flow_start_time: 0,
+                unique_turnover_notional_usd: None,
                 event_id: "cwm-event:BTC:downside_absorption:1700000000000".to_string(),
                 start_time: 1_700_000_000_000,
                 last_update_time: 1_700_000_015_000,

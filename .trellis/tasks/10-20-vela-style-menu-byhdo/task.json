@@ -1,0 +1,10 @@
+{
+  "title": "Fix native chart style menu pointer selection",
+  "slug": "vela-style-menu",
+  "status": "completed",
+  "assignee": "byhdo",
+  "type": "frontend",
+  "branch": null,
+  "parent": null,
+  "subtasks": []
+}

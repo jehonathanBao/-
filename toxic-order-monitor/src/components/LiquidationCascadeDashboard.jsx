@@ -15,6 +15,7 @@ const statusTone = {
   IMMINENT: "border-orange-400/45 bg-orange-500/10 text-orange-100",
   WARNING: "border-yellow-400/45 bg-yellow-500/10 text-yellow-100",
   CALM: "border-emerald-400/35 bg-emerald-500/10 text-emerald-100",
+  UNKNOWN: "border-slate-600 bg-slate-800/60 text-slate-300",
   UNAVAILABLE: "border-slate-600 bg-slate-800/60 text-slate-300",
 };
 
@@ -185,10 +186,10 @@ export default function LiquidationCascadeDashboard() {
           </div>
 
           <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            <MetricCard label="瀑布概率" value={percent(cascade?.cascadeProbability)} tone="cyan" />
+            <MetricCard label={cascade?.forecastSupported ? "清算压力指数" : "未校准的局部压力"} value={percent(cascade?.cascadePressureScore)} tone="cyan" />
             <MetricCard label="方向" value={directionLabel[cascade?.direction] || "不可用"} tone="slate" />
-            <MetricCard label="预估波动" value={cascade?.estimatedMove || "不可用"} tone="orange" />
-            <MetricCard label="时间窗口" value={cascade?.timeWindow || "不可用"} tone="slate" />
+            {cascade?.forecastSupported ? <MetricCard label="预估波动" value={cascade?.estimatedMove || "不可用"} tone="orange" /> : null}
+            {cascade?.forecastSupported ? <MetricCard label="时间窗口" value={cascade?.timeWindow || "不可用"} tone="slate" /> : null}
           </div>
 
           <div className="mt-5 rounded-xl border border-slate-700/70 bg-slate-950/55 p-4">
@@ -198,7 +199,7 @@ export default function LiquidationCascadeDashboard() {
             </div>
             <div className="space-y-3">
               <Bar label="杠杆集中" value={cascade?.components?.leverageConcentration} />
-              <Bar label="流动性缺口" value={cascade?.components?.liquidityGap} />
+              <Bar label="实测价格深度缺口" value={cascade?.components?.liquidityGap} />
               <Bar label="Funding 压力" value={cascade?.components?.fundingStress} />
               <Bar label="触发接近度" value={cascade?.components?.triggerProximity} />
               <Bar label="OI 压力" value={cascade?.components?.oiStress} />
@@ -206,7 +207,7 @@ export default function LiquidationCascadeDashboard() {
           </div>
 
           <div className="mt-5 grid gap-4 lg:grid-cols-2">
-            <InfoCard title="风险区间">
+            <InfoCard title="估算清算压力区">
               {cascade?.riskZone ? (
                 <p className="text-lg font-black text-white">
                   ${formatNumber(cascade.riskZone[0])} – ${formatNumber(cascade.riskZone[1])}
@@ -219,6 +220,7 @@ export default function LiquidationCascadeDashboard() {
               <TagList items={cascade?.signals || []} empty="暂无瀑布触发信号" />
             </InfoCard>
           </div>
+          <p className="mt-3 text-xs text-slate-500">局部压力仅为未校准启发式分数；成交方向占比不是放量倍数，盘口不平衡不是实测深度缺口。缺少历史基线时不提供波动幅度或时间预测，也不代表交易所真实持仓、杠杆或保证金分布。</p>
         </section>
 
         <section className="space-y-4">
@@ -259,7 +261,9 @@ export default function LiquidationCascadeDashboard() {
             <div className="space-y-3">
               <Bar label="下方缺口" value={liquidityGap?.belowPrice} />
               <Bar label="上方缺口" value={liquidityGap?.abovePrice} />
-              <Line label="主导方向" value={directionLabel[liquidityGap?.dominantGap] || "不可用"} />
+              <Line label="观察到的买盘深度撤出（代理）" value={percent(liquidityGap?.bidDepthWithdrawal)} />
+              <Line label="观察到的卖盘深度撤出（代理）" value={percent(liquidityGap?.askDepthWithdrawal)} />
+              <Line label="主导方向" value={liquidityGap?.featureBasis === "unavailable" ? "不可用" : directionLabel[liquidityGap?.dominantGap] || "不可用"} />
             </div>
           </Panel>
         </section>

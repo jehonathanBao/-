@@ -40,7 +40,7 @@ pub async fn run(service: SpotWhaleService) {
                     match message {
                         Ok(message) => {
                             if let Ok(text) = message.to_text() {
-                                handle_message(text, &service, &mut channels);
+                                handle_message(text, &service, &mut channels).await;
                             }
                         }
                         Err(error) => {
@@ -71,7 +71,7 @@ fn enabled_symbols() -> Vec<&'static str> {
     symbols
 }
 
-fn handle_message(text: &str, service: &SpotWhaleService, channels: &mut BTreeMap<u64, String>) {
+async fn handle_message(text: &str, service: &SpotWhaleService, channels: &mut BTreeMap<u64, String>) {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
         service.set_exchange_status(
             SpotExchange::Bitfinex,
@@ -132,19 +132,19 @@ fn handle_message(text: &str, service: &SpotWhaleService, channels: &mut BTreeMa
         .filter(|items| items.first().and_then(|first| first.as_array()).is_some())
     {
         for item in snapshot {
-            ingest_trade(symbol.as_str(), item, service);
+            ingest_trade(symbol.as_str(), item, service).await;
         }
         return;
     }
 
     if matches!(payload.as_str(), Some("te" | "tu")) {
         if let Some(item) = items.get(2) {
-            ingest_trade(symbol.as_str(), item, service);
+            ingest_trade(symbol.as_str(), item, service).await;
         }
     }
 }
 
-fn ingest_trade(symbol: &str, item: &serde_json::Value, service: &SpotWhaleService) {
+async fn ingest_trade(symbol: &str, item: &serde_json::Value, service: &SpotWhaleService) {
     let Some(trade) = normalize_bitfinex_trade_value(symbol, item) else {
         service.set_exchange_status(
             SpotExchange::Bitfinex,
@@ -156,7 +156,7 @@ fn ingest_trade(symbol: &str, item: &serde_json::Value, service: &SpotWhaleServi
     };
     if spot_whale_runtime_config().symbol_enabled(&trade.symbol) {
         service.mark_connected(SpotExchange::Bitfinex);
-        service.ingest_live_trade(trade);
+        service.ingest_live_trade(trade).await;
     }
 }
 
@@ -169,8 +169,8 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn parses_bitfinex_spot_trade_update() {
+    #[tokio::test]
+    async fn parses_bitfinex_spot_trade_update() {
         let service = SpotWhaleService::new(true, true, now_ms().saturating_sub(120_000), None);
         let mut channels = BTreeMap::new();
 
@@ -178,10 +178,10 @@ mod tests {
             r#"{"event":"subscribed","channel":"trades","chanId":7,"symbol":"tBTCUSD"}"#,
             &service,
             &mut channels,
-        );
+        ).await;
         let ts = now_ms();
         let message = format!(r#"[7,"tu",[11,{ts},-0.25,70000]]"#);
-        handle_message(&message, &service, &mut channels);
+        handle_message(&message, &service, &mut channels).await;
 
         let summary = service.summary("BTC");
         let bitfinex = summary.exchanges.get("bitfinex").expect("bitfinex status");
@@ -192,19 +192,19 @@ mod tests {
         assert_eq!(latest.summary.trend60s.sell_volume_base, 0.25);
     }
 
-    #[test]
-    fn bitfinex_trade_update_and_replay_are_counted_once() {
+    #[tokio::test]
+    async fn bitfinex_trade_update_and_replay_are_counted_once() {
         let service = SpotWhaleService::new(true, true, now_ms().saturating_sub(120_000), None);
         let mut channels = BTreeMap::new();
         handle_message(
             r#"{"event":"subscribed","channel":"trades","chanId":7,"symbol":"tBTCUSD"}"#,
             &service,
             &mut channels,
-        );
+        ).await;
         let ts = now_ms();
         let message = format!(r#"[7,"te",[11,{ts},-0.25,70000]]"#);
-        handle_message(&message, &service, &mut channels);
-        handle_message(&message, &service, &mut channels);
+        handle_message(&message, &service, &mut channels).await;
+        handle_message(&message, &service, &mut channels).await;
 
         let latest = service.latest("BTC", 10);
         assert_eq!(latest.summary.trend60s.sell_volume_base, 0.25);

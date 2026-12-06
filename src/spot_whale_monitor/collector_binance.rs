@@ -32,7 +32,7 @@ pub async fn run(service: SpotWhaleService) {
                     match message {
                         Ok(message) => {
                             if let Ok(text) = message.to_text() {
-                                handle_message(text, &service);
+                                handle_message(text, &service).await;
                             }
                         }
                         Err(error) => {
@@ -51,7 +51,7 @@ pub async fn run(service: SpotWhaleService) {
     }
 }
 
-fn handle_message(text: &str, service: &SpotWhaleService) {
+async fn handle_message(text: &str, service: &SpotWhaleService) {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
         service.set_exchange_status(
             SpotExchange::Binance,
@@ -78,7 +78,7 @@ fn handle_message(text: &str, service: &SpotWhaleService) {
     };
     if spot_whale_runtime_config().symbol_enabled(&trade.symbol) {
         service.mark_connected(SpotExchange::Binance);
-        service.ingest_live_trade(trade);
+        service.ingest_live_trade(trade).await;
     }
 }
 
@@ -132,12 +132,12 @@ mod tests {
         assert_eq!(trade.symbol, "BTC");
     }
 
-    #[test]
-    fn control_payload_keeps_symbol_waiting_until_first_trade() {
+    #[tokio::test]
+    async fn control_payload_keeps_symbol_waiting_until_first_trade() {
         let service = SpotWhaleService::new(true, true, 1712400000000, None);
         service.mark_connected(SpotExchange::Binance);
 
-        handle_message(r#"{"result":null,"id":1}"#, &service);
+        handle_message(r#"{"result":null,"id":1}"#, &service).await;
 
         let summary = service.summary("BTC");
         let binance = summary.exchanges.get("binance").expect("binance status");
@@ -145,12 +145,12 @@ mod tests {
         assert_eq!(binance.status, "waiting_for_trade");
     }
 
-    #[test]
-    fn valid_trade_recovers_after_malformed_binance_payload() {
+    #[tokio::test]
+    async fn valid_trade_recovers_after_malformed_binance_payload() {
         let service = SpotWhaleService::new(true, true, 1712400000000, None);
         service.mark_connected(SpotExchange::Binance);
 
-        handle_message("not json", &service);
+        handle_message("not json", &service).await;
         let summary = service.summary("BTC");
         let binance = summary.exchanges.get("binance").expect("binance status");
         assert!(!binance.connected);
@@ -160,7 +160,7 @@ mod tests {
         let message = format!(
             r#"{{"stream":"btcusdt@aggTrade","data":{{"e":"aggTrade","E":{ts},"s":"BTCUSDT","a":1,"p":"70000.00","q":"0.50","T":{ts},"m":false}}}}"#
         );
-        handle_message(&message, &service);
+        handle_message(&message, &service).await;
 
         let summary = service.summary("BTC");
         let binance = summary.exchanges.get("binance").expect("binance status");

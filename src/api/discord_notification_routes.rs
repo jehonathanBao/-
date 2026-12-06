@@ -4,6 +4,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::alerts::discord_delivery::{validate_webhook_url, DiscordDeliveryClient};
+use crate::alerts::discord_mentions::prepare_discord_delivery;
 use crate::alerts::discord_message_builder::{
     DiscordEmbed, DiscordEmbedField, DiscordEmbedFooter, DiscordWebhookPayload,
 };
@@ -11,9 +13,11 @@ use crate::app::AppState;
 use crate::runtime::advanced_tof_metrics::AdvancedTofMetrics;
 use crate::runtime::perp_tof_metrics::PerpTofMetrics;
 use crate::runtime::score_config::score_runtime_config;
-use crate::runtime::tof_metrics::TofMetrics;
+use crate::runtime::tof_metrics::{
+    build_tof_metrics_from_observed, relative_vpin_score, resolve_metrics_direction,
+    ObservedTofSnapshot, TofDirection, TofMetrics,
+};
 use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
-use reqwest::Url;
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
 
 fn deserialize_available_metric<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
@@ -356,10 +360,7 @@ pub async fn discord_notification_proxy(
     }
 
     let webhook_url = webhook_url.expect("permitted Discord delivery must have a validated URL");
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(alert_http_timeout_secs()))
-        .build()
-    {
+    let client = match DiscordDeliveryClient::new(Duration::from_secs(alert_http_timeout_secs())) {
         Ok(client) => client,
         Err(_) => {
             if let Some(key) = push_key.as_deref() {
@@ -393,6 +394,8 @@ pub async fn discord_notification_proxy(
         }
     };
     let payload = discord_payload(&body);
+    let delivery_payload =
+        prepare_discord_delivery(serde_json::json!(payload), body.test != Some(true));
     record_discord_log(
         &state,
         "info",
@@ -400,12 +403,7 @@ pub async fn discord_notification_proxy(
         "Discord manual push queued for alert-only delivery",
         &body,
     );
-    let result = client
-        .post(webhook_url)
-        .json(&payload)
-        .send()
-        .await
-        .and_then(|response| response.error_for_status());
+    let result = client.send(&webhook_url, &delivery_payload).await;
 
     match result {
         Ok(_) => {
@@ -489,6 +487,7 @@ pub async fn maybe_auto_push_discord(
     body: DiscordNotificationRequest,
     created_at_ms: u64,
 ) -> AlertGateDecision {
+    let detected_at_ms = crate::normalizers::trade::now_ms();
     let mut decision = evaluate_discord_alert_gate(&body, DiscordAlertMode::Auto);
     let candidate_key = push_dedupe_key(&body)
         .or(body.id.clone())
@@ -608,10 +607,7 @@ pub async fn maybe_auto_push_discord(
         }
     }
 
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(alert_http_timeout_secs()))
-        .build()
-    {
+    let client = match DiscordDeliveryClient::new(Duration::from_secs(alert_http_timeout_secs())) {
         Ok(client) => client,
         Err(_) => {
             release_reserved_push(&body, push_key.as_deref(), cooldown_key.as_deref());
@@ -637,15 +633,46 @@ pub async fn maybe_auto_push_discord(
         &body,
     );
     let payload = discord_payload(&body);
-    let result = client
-        .post(webhook_url)
-        .json(&payload)
-        .send()
-        .await
-        .and_then(|response| response.error_for_status());
+    let rendered_direction = payload
+        .embeds
+        .iter()
+        .flat_map(|embed| &embed.fields)
+        .find(|field| field.name == "短线压力方向")
+        .map(|field| match field.value.as_str() {
+            "偏多" => "bullish",
+            "偏空" => "bearish",
+            _ => "unconfirmed",
+        });
+    let delivery_payload =
+        prepare_discord_delivery(serde_json::json!(payload), body.test != Some(true));
+    let send_started_at_ms = crate::normalizers::trade::now_ms();
+    let result = client.send(&webhook_url, &delivery_payload).await;
 
     match result {
-        Ok(_) => {
+        Ok(receipt) => {
+            let ack_at_ms = crate::normalizers::trade::now_ms();
+            let reference = state
+                .price_snapshot_at_or_before_for_symbol(ack_at_ms, "BTC")
+                .map(|price| crate::toxicity::tof_alert_outcome::ReferencePrice {
+                    price: price.index_mid,
+                    source_ts_ms: price.ts,
+                    received_at_ms: ack_at_ms,
+                });
+            if let Some(mut evidence) = build_tof_delivery_evidence(
+                &body,
+                &receipt.message_id,
+                detected_at_ms,
+                send_started_at_ms,
+                ack_at_ms,
+                reference,
+            ) {
+                // Preserve the direction actually rendered before the HTTP request.
+                // A slow receipt must not retrospectively alter the sent label.
+                if let Some(direction) = rendered_direction {
+                    evidence.direction = direction.to_string();
+                }
+                state.record_tof_delivery_evidence(evidence).await;
+            }
             decision.reason = "sent";
             set_discord_alert_status(
                 &candidate_key,
@@ -680,12 +707,112 @@ pub async fn maybe_auto_push_discord(
     decision
 }
 
+/// Build a bounded receipt observation, never an alert or a fabricated receipt.
+/// Only the successful delivery branch calls this; test/foreign families cannot enter the ledger.
+pub fn build_tof_delivery_evidence(
+    body: &DiscordNotificationRequest,
+    message_id: &str,
+    detected_at_ms: i64,
+    send_started_at_ms: i64,
+    ack_at_ms: i64,
+    reference_price: Option<crate::toxicity::tof_alert_outcome::ReferencePrice>,
+) -> Option<crate::toxicity::tof_alert_outcome::DeliveryReceipt> {
+    use crate::toxicity::tof_alert_outcome::{
+        DeliveryReceipt, SourceTimestamps, COMPOSITE_REFERENCE_SOURCE,
+    };
+    let symbol = body.symbol.as_deref()?.to_ascii_uppercase();
+    if body.test == Some(true)
+        || !body.server_evidence_verified
+        || alert_family(body) != "TOF_ANOMALY"
+        || !matches!(
+            symbol.as_str(),
+            "BTC" | "BTC-PERP" | "BTCUSDT" | "BTC-USDT" | "BTCUSD"
+        )
+    {
+        return None;
+    }
+    let metrics = body.tof_metrics.as_ref()?;
+    let source = |key: &str| {
+        metrics
+            .metric_lineage
+            .get(key)
+            .and_then(|item| item.observed_at_ms)
+    };
+    let direction = match tof_anomaly_direction(body, send_started_at_ms).0 {
+        "偏多" => "bullish",
+        "偏空" => "bearish",
+        _ => "unconfirmed",
+    };
+    Some(DeliveryReceipt {
+        signal_id: body.signal_id.as_ref().or(body.id.as_ref())?.clone(),
+        rule_version: "tof_observed_source_clock_v3".to_string(),
+        direction: direction.to_string(),
+        source_timestamps: SourceTimestamps {
+            vpin_bucket_end_ms: source("vpin"),
+            trade_ms: source("tradeImbalance"),
+            book_ms: source("spread"),
+            computed_ms: Some(detected_at_ms),
+            vpin_last_trade_ms: source("vpinLastTrade"),
+            vpin_window_started_ms: source("vpinWindowStart"),
+            liquidity_computed_ms: source("liquidityComputation"),
+        },
+        detected_at_ms,
+        send_started_at_ms,
+        ack_at_ms,
+        message_id: message_id.to_string(),
+        reference_source: COMPOSITE_REFERENCE_SOURCE.to_string(),
+        reference_price,
+        trigger_features: Some(tof_trigger_features(metrics, send_started_at_ms)),
+    })
+}
+
+pub(crate) fn tof_trigger_features(
+    metrics: &crate::runtime::tof_metrics::TofMetrics,
+    at_ms: i64,
+) -> crate::toxicity::tof_alert_outcome::TriggerFeatures {
+    crate::toxicity::tof_alert_outcome::TriggerFeatures {
+        raw_vpin: observed_tof_metric_at(metrics, "vpin", at_ms).then_some(metrics.vpin_proxy),
+        relative_vpin: observed_tof_metric_at(metrics, "vpin", at_ms)
+            .then(|| relative_vpin_score(metrics.vpin_zscore, metrics.vpin_percentile)),
+        tof_score: observed_tof_metric_at(metrics, "hazard", at_ms).then_some(metrics.tof_score),
+        trade_imbalance: observed_tof_metric_at(metrics, "tradeImbalance", at_ms)
+            .then_some(metrics.trade_imbalance),
+        bid_drop_pct: observed_tof_metric_at(metrics, "depth", at_ms)
+            .then_some(metrics.bid_depth_withdrawal),
+        ask_drop_pct: observed_tof_metric_at(metrics, "depth", at_ms)
+            .then_some(metrics.ask_depth_withdrawal),
+        spread_bps: observed_tof_metric_at(metrics, "spread", at_ms).then_some(metrics.spread_bps),
+        bucket_count: observed_tof_metric_at(metrics, "vpin", at_ms)
+            .then_some(metrics.vpin_bucket_count),
+        completeness: Some(metrics.metrics_completeness),
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct AlertGate {
     min_score: u8,
     min_extreme_score: u8,
     min_confidence: f64,
     min_data_quality: f64,
+}
+
+/// Public display thresholds from the exact gate used by alert evaluation.
+/// Reading them never evaluates, registers, enqueues or sends an alert.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlertGateMetadata {
+    pub min_score: u8,
+    pub min_confidence: f64,
+    pub min_data_quality: f64,
+}
+
+pub fn short_toxic_alert_gate_metadata() -> AlertGateMetadata {
+    let gate = AlertGate::from_env("SHORT_TOXIC");
+    AlertGateMetadata {
+        min_score: gate.min_score,
+        min_confidence: gate.min_confidence,
+        min_data_quality: gate.min_data_quality,
+    }
 }
 
 impl AlertGate {
@@ -723,6 +850,24 @@ impl AlertGate {
                 min_extreme_score: config.market_structure.discord.min_extreme_impact_score,
                 min_confidence: config.market_structure.discord.min_confidence,
                 min_data_quality: config.market_structure.discord.min_data_quality,
+            },
+            "TOF_ANOMALY" => Self {
+                min_score: read_u8_env(
+                    "TOF_DISCORD_ALERT_MIN_SCORE".to_string(),
+                    "TOF_DISCORD_ALERT_MIN_SCORE",
+                )
+                .unwrap_or(75),
+                min_extreme_score: 75,
+                min_confidence: read_f64_env(
+                    "TOF_DISCORD_ALERT_MIN_CONFIDENCE".to_string(),
+                    "TOF_DISCORD_ALERT_MIN_CONFIDENCE",
+                )
+                .unwrap_or(70.0),
+                min_data_quality: read_f64_env(
+                    "TOF_DISCORD_ALERT_MIN_DATA_QUALITY".to_string(),
+                    "TOF_DISCORD_ALERT_MIN_DATA_QUALITY",
+                )
+                .unwrap_or(80.0),
             },
             _ => Self {
                 min_score: config.toxic_short.discord.min_score,
@@ -778,6 +923,9 @@ pub fn evaluate_discord_alert_gate(
             dry_run,
             configured,
         ),
+        "TOF_ANOMALY" => {
+            evaluate_tof_anomaly_gate(signal, &gate, mode, auto_push_enabled, dry_run, configured)
+        }
         _ => evaluate_short_toxic_gate(signal, &gate, mode, auto_push_enabled, dry_run, configured),
     }
 }
@@ -812,6 +960,7 @@ fn alert_family(signal: &DiscordNotificationRequest) -> &str {
     {
         "short_toxic_order" | "short_toxic" => "SHORT_TOXIC",
         "market_structure" => "MARKET_STRUCTURE",
+        "tof_anomaly" | "tof_vpin" | "vpin_tof" => "TOF_ANOMALY",
         other if !other.is_empty() => "SHORT_TOXIC",
         _ => "SHORT_TOXIC",
     }
@@ -825,6 +974,7 @@ fn alert_family_label(signal: &DiscordNotificationRequest) -> &'static str {
     match alert_family(signal) {
         "SHORT_TOXIC" => "short_toxic_order",
         "MARKET_STRUCTURE" => "market_structure",
+        "TOF_ANOMALY" => "tof_anomaly",
         _ => "short_toxic_order",
     }
 }
@@ -852,6 +1002,7 @@ fn discord_auto_push_enabled(family: &str) -> bool {
     let config = score_runtime_config();
     let default = match family {
         "MARKET_STRUCTURE" => config.market_structure.discord.enabled,
+        "TOF_ANOMALY" => false,
         _ => config.toxic_short.discord.enabled,
     };
     parse_bool_env_with_fallback(
@@ -958,6 +1109,7 @@ fn default_cooldown_secs_for_family(family: &str) -> u64 {
     let config = score_runtime_config();
     let default = match family {
         "MARKET_STRUCTURE" => config.market_structure.discord.cooldown_sec,
+        "TOF_ANOMALY" => 300,
         _ => config.toxic_short.discord.cooldown_sec,
     };
     std::env::var(family_specific_key(family, "DISCORD_COOLDOWN_SECONDS"))
@@ -1056,16 +1208,7 @@ fn release_reserved_push(
 }
 
 fn validate_discord_webhook_url(raw: &str) -> anyhow::Result<()> {
-    let url = Url::parse(raw)?;
-    anyhow::ensure!(url.scheme() == "https", "discord webhook must use https");
-    anyhow::ensure!(
-        matches!(url.host_str(), Some("discord.com" | "discordapp.com")),
-        "discord webhook host is not allowed"
-    );
-    anyhow::ensure!(
-        url.path().starts_with("/api/webhooks/"),
-        "discord webhook path is not allowed"
-    );
+    validate_webhook_url(raw)?;
     Ok(())
 }
 
@@ -1086,7 +1229,178 @@ fn discord_payload(signal: &DiscordNotificationRequest) -> DiscordWebhookPayload
 fn discord_candidate_payload(signal: &DiscordNotificationRequest) -> DiscordWebhookPayload {
     match alert_family(signal) {
         "MARKET_STRUCTURE" => market_structure_payload(signal),
+        "TOF_ANOMALY" => tof_anomaly_payload(signal),
         _ => short_toxic_payload(signal),
+    }
+}
+
+fn tof_anomaly_direction(
+    signal: &DiscordNotificationRequest,
+    now_ms: i64,
+) -> (&'static str, String) {
+    let unavailable = || ("方向未确认", "有效方向证据不足".to_string());
+    let Some(metrics) = signal
+        .tof_metrics
+        .as_ref()
+        .filter(|_| signal.server_evidence_verified)
+    else {
+        return unavailable();
+    };
+    let imbalance =
+        authoritative_tof_metric(metrics, "tradeImbalance", metrics.trade_imbalance, now_ms)
+            .filter(|value| (-1.0..=1.0).contains(value));
+    let depth = (observed_tof_metric_at(metrics, "depth", now_ms)
+        && [metrics.bid_depth_withdrawal, metrics.ask_depth_withdrawal]
+            .iter()
+            .all(|value| value.is_finite() && (0.0..=100.0).contains(value)))
+    .then_some((metrics.bid_depth_withdrawal, metrics.ask_depth_withdrawal));
+    if imbalance.is_none() && depth.is_none() {
+        return unavailable();
+    }
+    // Match the existing TOF resolver's configured threshold. Missing families
+    // contribute no direction, but are explicitly unavailable in the evidence text.
+    let threshold = std::env::var("TOF_DEPTH_WITHDRAWAL_THRESHOLD")
+        .ok()
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .unwrap_or(35.0);
+    let (bid, ask) = depth.unwrap_or((0.0, 0.0));
+    let direction = resolve_metrics_direction(imbalance.unwrap_or(0.0), bid, ask, threshold);
+    let label = match direction {
+        TofDirection::Bullish => "偏多",
+        TofDirection::Bearish => "偏空",
+        TofDirection::Neutral => "中性",
+        TofDirection::Mixed => "方向未确认",
+    };
+    let mut reasons = vec![
+        imbalance.map_or_else(
+            || "主动成交方向证据不可用".to_string(),
+            |value| format!("当前观测窗口主动买卖差占比 {:+.1}%", value * 100.0),
+        ),
+        depth.map_or_else(
+            || "盘口方向证据不可用".to_string(),
+            |(bid, ask)| format!("买盘撤离 {bid:.1}% / 卖盘撤离 {ask:.1}%"),
+        ),
+    ];
+    match direction {
+        TofDirection::Mixed if bid > threshold && ask > threshold => {
+            reasons.push("双边盘口撤离，方向未确认".to_string());
+        }
+        TofDirection::Mixed => {
+            reasons.push("成交与盘口方向相反，方向未确认".to_string());
+        }
+        TofDirection::Neutral => reasons.push("未形成单边压力".to_string()),
+        _ => (),
+    }
+    (label, reasons.join("；"))
+}
+
+fn tof_anomaly_payload(signal: &DiscordNotificationRequest) -> DiscordWebhookPayload {
+    let now_ms = crate::normalizers::trade::now_ms();
+    let (direction, direction_reasons) = tof_anomaly_direction(signal, now_ms);
+    let symbol = signal.symbol.as_deref().unwrap_or("Unknown");
+    let exchange = signal.exchange.as_deref().unwrap_or("Runtime");
+    let level = signal.level.as_deref().unwrap_or("high");
+    let metrics = signal.tof_metrics.as_ref();
+    let vpin = metrics
+        .and_then(|value| authoritative_tof_metric(value, "vpin", value.vpin_proxy, now_ms))
+        .map(|value| format!("{value:.1}/100"))
+        .unwrap_or_else(|| "N/A".to_string());
+    let relative = metrics
+        .filter(|value| {
+            observed_tof_metric_at(value, "vpin", now_ms)
+                && value.vpin_zscore.is_none_or(f64::is_finite)
+                && value
+                    .vpin_percentile
+                    .is_none_or(|v| v.is_finite() && (0.0..=1.0).contains(&v))
+        })
+        .map(|value| relative_vpin_score(value.vpin_zscore, value.vpin_percentile))
+        .filter(|value| *value > 0.0)
+        .map(|value| format!("{value:.1}/100"))
+        .unwrap_or_else(|| "N/A".to_string());
+    let tof = signal
+        .tof_score
+        .or_else(|| metrics.map(|value| value.tof_score))
+        .map(|value| format!("{value:.1}/100"))
+        .unwrap_or_else(|| "N/A".to_string());
+    let mut fields = vec![
+        DiscordEmbedField {
+            name: "短线压力方向".to_string(),
+            value: direction.to_string(),
+            inline: false,
+        },
+        DiscordEmbedField {
+            name: "VPIN".to_string(),
+            value: vpin,
+            inline: true,
+        },
+        DiscordEmbedField {
+            name: "相对 VPIN".to_string(),
+            value: relative,
+            inline: true,
+        },
+        DiscordEmbedField {
+            name: "TOF 评分".to_string(),
+            value: tof,
+            inline: true,
+        },
+        DiscordEmbedField {
+            name: "方向依据".to_string(),
+            value: direction_reasons,
+            inline: false,
+        },
+    ];
+    if let Some(metrics) = metrics {
+        fields.push(DiscordEmbedField {
+            name: "观测质量".to_string(),
+            value: format!(
+                "完整度 {:.0}% / buckets {} / z-score {} / percentile {}",
+                metrics.metrics_completeness * 100.0,
+                metrics.vpin_bucket_count,
+                metrics
+                    .vpin_zscore
+                    .map_or("N/A".to_string(), |v| format!("{v:.2}")),
+                metrics
+                    .vpin_percentile
+                    .map_or("N/A".to_string(), |v| format!("{:.1}%", v * 100.0)),
+            ),
+            inline: false,
+        });
+    }
+    fields.push(DiscordEmbedField {
+        name: "触发原因".to_string(),
+        value: signal
+            .reason
+            .as_deref()
+            .unwrap_or("VPIN/TOF threshold crossed")
+            .to_string(),
+        inline: false,
+    });
+    fields.push(DiscordEmbedField {
+        name: "说明".to_string(),
+        value: "VPIN 成交异常与独立盘口风险同时成立；TOF 是综合风险分。方向表示当前成交与盘口的短线压力，不代表后续涨跌预测。仅用于风险观察，不执行交易操作。".to_string(),
+        inline: false,
+    });
+    fields.push(DiscordEmbedField {
+        name: "效果验证目标".to_string(),
+        value: "真实送达后 15 分钟内，BTC 现货综合参考价单边移动 500 报价单位（含 USD/USDT，非可成交价）。当前仅记录验证，预测能力尚未验证；双边振幅另计，断流记为未知。".to_string(),
+        inline: false,
+    });
+    DiscordWebhookPayload {
+        content: None,
+        embeds: vec![DiscordEmbed {
+            title: format!("⚠️ {symbol} VPIN / TOF 异常 {level} · {direction}"),
+            description: format!("{exchange} / {symbol} · 独立阈值告警"),
+            color: 15_548_997,
+            fields,
+            footer: Some(DiscordEmbedFooter {
+                text: format!(
+                    "Candidate only | Family: tof_anomaly | Signal: {}",
+                    signal.signal_id.as_deref().unwrap_or("N/A")
+                ),
+            }),
+            timestamp: signal.time.clone(),
+        }],
     }
 }
 
@@ -1169,20 +1483,30 @@ fn short_toxic_payload(signal: &DiscordNotificationRequest) -> DiscordWebhookPay
         });
     }
     if let Some(tof_metrics) = authoritative_tof_metrics(signal) {
-        let vpin = authoritative_tof_metric(tof_metrics, "vpin", tof_metrics.vpin_proxy)
+        let now_ms = crate::normalizers::trade::now_ms();
+        let vpin = authoritative_tof_metric(tof_metrics, "vpin", tof_metrics.vpin_proxy, now_ms)
             .map(|value| format!("{value:.0}"))
             .unwrap_or_else(|| "N/A".to_string());
-        let imbalance =
-            authoritative_tof_metric(tof_metrics, "tradeImbalance", tof_metrics.trade_imbalance)
-                .map(|value| format!("{value:.2}"))
+        let imbalance = authoritative_tof_metric(
+            tof_metrics,
+            "tradeImbalance",
+            tof_metrics.trade_imbalance,
+            now_ms,
+        )
+        .map(|value| format!("{value:.2}"))
+        .unwrap_or_else(|| "N/A".to_string());
+        let spread =
+            authoritative_tof_metric(tof_metrics, "spread", tof_metrics.spread_bps, now_ms)
+                .map(|value| format!("{value:.1}bps"))
                 .unwrap_or_else(|| "N/A".to_string());
-        let spread = authoritative_tof_metric(tof_metrics, "spread", tof_metrics.spread_bps)
-            .map(|value| format!("{value:.1}bps"))
-            .unwrap_or_else(|| "N/A".to_string());
-        let depth =
-            authoritative_tof_metric(tof_metrics, "depth", tof_metrics.depth_withdrawal_score)
-                .map(|value| format!("{value:.0}"))
-                .unwrap_or_else(|| "N/A".to_string());
+        let depth = authoritative_tof_metric(
+            tof_metrics,
+            "depth",
+            tof_metrics.depth_withdrawal_score,
+            now_ms,
+        )
+        .map(|value| format!("{value:.0}"))
+        .unwrap_or_else(|| "N/A".to_string());
         fields.push(DiscordEmbedField {
             name: "TOF 指标".to_string(),
             value: format!(
@@ -1445,15 +1769,22 @@ fn short_toxic_reasons(
     signal: &DiscordNotificationRequest,
     _direction: NormalizedDiscordDirection,
 ) -> String {
+    let now_ms = crate::normalizers::trade::now_ms();
     let mut reasons = vec!["检测器识别到短线毒性候选".to_string()];
     if let Some(metrics) = authoritative_tof_metrics(signal) {
-        if metrics.depth_withdrawal_score >= 60.0 {
+        if observed_tof_metric_at(metrics, "depth", now_ms)
+            && metrics.depth_withdrawal_score >= 60.0
+        {
             reasons.push("近端盘口深度快速消失".to_string());
         }
-        if metrics.spread_widening_score >= 55.0 || metrics.spread_bps >= 5.0 {
-            reasons.push(format!("价差短线扩大至 {:.1}bps", metrics.spread_bps));
+        if observed_tof_metric_at(metrics, "spread", now_ms)
+            && (metrics.spread_widening_score >= 55.0 || metrics.spread_bps >= 5.0)
+        {
+            reasons.push(format!("当前观察到较宽价差 {:.1}bps", metrics.spread_bps));
         }
-        if metrics.trade_imbalance.abs() >= 0.35 {
+        if observed_tof_metric_at(metrics, "tradeImbalance", now_ms)
+            && metrics.trade_imbalance.abs() >= 0.35
+        {
             reasons.push(format!("主动成交方向不平衡 {:.2}", metrics.trade_imbalance));
         }
     }
@@ -1479,20 +1810,123 @@ fn authoritative_tof_metrics(signal: &DiscordNotificationRequest) -> Option<&Tof
     if !signal.server_evidence_verified {
         return None;
     }
-    signal
-        .tof_metrics
-        .as_ref()
-        .filter(|metrics| metrics.lineage.alert_eligible)
+    signal.tof_metrics.as_ref().filter(|metrics| {
+        observed_lineage_at(&metrics.lineage, crate::normalizers::trade::now_ms())
+    })
 }
 
-fn authoritative_tof_metric(metrics: &TofMetrics, key: &str, value: f64) -> Option<f64> {
+fn authoritative_tof_metric(
+    metrics: &TofMetrics,
+    key: &str,
+    value: f64,
+    now_ms: i64,
+) -> Option<f64> {
+    observed_tof_metric_at(metrics, key, now_ms)
+        .then_some(value)
+        .filter(|value| value.is_finite())
+}
+
+fn observed_lineage_at(
+    lineage: &crate::runtime::metric_provenance::MetricLineage,
+    now_ms: i64,
+) -> bool {
+    use crate::runtime::metric_provenance::MetricProvenance;
+    lineage.available
+        && lineage.fresh
+        && lineage.alert_eligible
+        && matches!(
+            lineage.provenance,
+            MetricProvenance::Observed | MetricProvenance::CalculatedFromObserved
+        )
+        && now_ms > 0
+        && lineage.observed_at_ms.is_some_and(|ts| {
+            ts > 0 && ts <= now_ms.saturating_add(5_000) && now_ms.saturating_sub(ts) <= 120_000
+        })
+}
+
+fn observed_tof_metric_at(metrics: &TofMetrics, key: &str, now_ms: i64) -> bool {
     metrics
         .metric_lineage
         .get(key)
-        .unwrap_or(&metrics.lineage)
-        .alert_eligible
-        .then_some(value)
-        .filter(|value| value.is_finite())
+        .is_some_and(|lineage| observed_lineage_at(lineage, now_ms))
+}
+
+// Absolute and relative VPIN share one trade family. A composite TOF score
+// explains severity but cannot confirm the trade inputs that contributed to it.
+fn tof_anomaly_evidence(
+    metrics: &TofMetrics,
+    now_ms: i64,
+    min_buckets: usize,
+    vpin_threshold: f64,
+    relative_threshold: f64,
+    tof_threshold: f64,
+) -> Option<Vec<String>> {
+    let vpin_valid = observed_tof_metric_at(metrics, "vpin", now_ms)
+        && metrics.vpin_bucket_count >= min_buckets
+        && metrics.vpin_proxy.is_finite()
+        && (0.0..=100.0).contains(&metrics.vpin_proxy);
+    let relative_valid = metrics.vpin_zscore.is_none_or(f64::is_finite)
+        && metrics
+            .vpin_percentile
+            .is_none_or(|v| v.is_finite() && (0.0..=1.0).contains(&v));
+    let relative_vpin = relative_valid
+        .then(|| relative_vpin_score(metrics.vpin_zscore, metrics.vpin_percentile))
+        .unwrap_or(0.0);
+    let trade_hazard =
+        vpin_valid && (metrics.vpin_proxy >= vpin_threshold || relative_vpin >= relative_threshold);
+    let depth_hazard = observed_tof_metric_at(metrics, "depth", now_ms)
+        && [
+            metrics.bid_depth_withdrawal,
+            metrics.ask_depth_withdrawal,
+            metrics.depth_withdrawal_score,
+        ]
+        .iter()
+        .all(|v| v.is_finite() && (0.0..=100.0).contains(v))
+        && metrics.depth_withdrawal_score >= 60.0;
+    let spread_hazard = observed_tof_metric_at(metrics, "spread", now_ms)
+        && metrics.spread_bps.is_finite()
+        && metrics.spread_bps >= 0.0
+        && metrics.spread_widening_score.is_finite()
+        && (0.0..=100.0).contains(&metrics.spread_widening_score)
+        && (metrics.spread_widening_score >= 55.0 || metrics.spread_bps >= 5.0);
+    if !trade_hazard || !(depth_hazard || spread_hazard) {
+        return None;
+    }
+    let mut reasons = Vec::new();
+    if metrics.vpin_proxy >= vpin_threshold {
+        reasons.push(format!(
+            "VPIN {:.1} >= {:.1}",
+            metrics.vpin_proxy, vpin_threshold
+        ));
+    }
+    if relative_vpin >= relative_threshold {
+        reasons.push(format!(
+            "relative VPIN {:.1} >= {:.1}",
+            relative_vpin, relative_threshold
+        ));
+    }
+    if depth_hazard {
+        reasons.push(format!(
+            "observed depth withdrawal {:.1} >= 60",
+            metrics.depth_withdrawal_score
+        ));
+    }
+    if spread_hazard {
+        reasons.push(format!(
+            "observed wide spread {:.1}bps (normalized score {:.1})",
+            metrics.spread_bps, metrics.spread_widening_score
+        ));
+    }
+    if metrics.lineage.alert_eligible
+        && metrics.tof_score.is_finite()
+        && metrics.tof_score >= tof_threshold
+    {
+        reasons.push(format!(
+            "TOF composite {:.1} >= {:.1}",
+            metrics.tof_score, tof_threshold
+        ));
+    }
+    Some(reasons)
 }
 
 fn market_structure_regime_label(regime_type: &str) -> &'static str {
@@ -1704,6 +2138,205 @@ pub fn preferred_discord_alert_family(signal: &DiscordNotificationRequest) -> &'
     } else {
         "short_toxic_order"
     }
+}
+
+/// Builds a server-authoritative synthetic candidate when VPIN/TOF itself
+/// crosses the configured alert threshold, even if no detector candidate was
+/// emitted for the same window. This is intentionally opt-in via
+/// `TOF_DISCORD_ALERT_ENABLED` and is sent through the normal auto-push gate.
+pub fn build_tof_anomaly_alert_request(
+    snapshot: &ObservedTofSnapshot,
+    now_ms: i64,
+) -> Option<DiscordNotificationRequest> {
+    if !parse_bool_env("TOF_DISCORD_ALERT_ENABLED", false)
+        || snapshot.observed_at_ms <= 0
+        || now_ms <= 0
+        || snapshot.observed_at_ms < now_ms.saturating_sub(120_000)
+        || snapshot.observed_at_ms > now_ms.saturating_add(5_000)
+        || snapshot.vpin_bucket_count < env_usize("TOF_DISCORD_MIN_BUCKETS", 10)
+    {
+        return None;
+    }
+    let metrics = build_tof_metrics_from_observed(
+        snapshot,
+        snapshot.symbol.as_str(),
+        snapshot.observed_at_ms,
+        now_ms,
+        0,
+    );
+    let vpin = metrics.vpin_proxy;
+    let relative_vpin = relative_vpin_score(metrics.vpin_zscore, metrics.vpin_percentile);
+    let tof = metrics
+        .lineage
+        .alert_eligible
+        .then_some(metrics.tof_score)
+        .unwrap_or(0.0);
+    let vpin_threshold = env_score("TOF_DISCORD_VPIN_THRESHOLD", 70.0);
+    let relative_threshold = env_score("TOF_DISCORD_RELATIVE_VPIN_THRESHOLD", 90.0);
+    let tof_threshold = env_score("TOF_DISCORD_TOF_THRESHOLD", 75.0);
+    let reasons = tof_anomaly_evidence(
+        &metrics,
+        now_ms,
+        env_usize("TOF_DISCORD_MIN_BUCKETS", 10),
+        vpin_threshold,
+        relative_threshold,
+        tof_threshold,
+    )?;
+    let score = vpin.max(relative_vpin).max(tof).round().clamp(0.0, 100.0) as u8;
+    let confidence = metrics.metrics_confidence;
+    let data_quality = metrics.metrics_completeness * 100.0;
+    let bucket = snapshot.observed_at_ms / 60_000;
+    let signal_id = format!("tof-anomaly:{}:{}", snapshot.symbol, bucket);
+    let direction = serde_json::to_value(metrics.metrics_direction)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_string))
+        .unwrap_or_else(|| "neutral".to_string());
+    Some(DiscordNotificationRequest {
+        server_evidence_verified: true,
+        alert_family: Some("tof_anomaly".to_string()),
+        signal_id: Some(signal_id.clone()),
+        id: Some(signal_id.clone()),
+        dedupe_key: Some(signal_id),
+        exchange: Some("Runtime".to_string()),
+        symbol: Some(snapshot.symbol.clone()),
+        signal_type: Some("tof_vpin_anomaly".to_string()),
+        level: Some(if score >= 90 { "critical" } else { "high" }.to_string()),
+        side: Some(direction.clone()),
+        score: Some(score),
+        confidence: Some(confidence.clamp(0.0, 100.0)),
+        data_quality: Some(data_quality.clamp(0.0, 100.0)),
+        reason: Some(reasons.join("; ")),
+        impact: None,
+        impact_level: None,
+        time: chrono::DateTime::<chrono::Utc>::from_timestamp_millis(snapshot.observed_at_ms)
+            .map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+        price_range: None,
+        add_qty: None,
+        cancel_qty: None,
+        fill_qty: None,
+        cancel_to_trade_ratio: None,
+        depth_before: None,
+        depth_after: None,
+        depth_impact: None,
+        price_impact_bps: None,
+        markout_1s_bps: None,
+        markout_5s_bps: None,
+        markout_30s_bps: None,
+        tof_metrics: Some(metrics),
+        tof_score: Some(tof),
+        candidate_type: Some("tof_vpin_anomaly".to_string()),
+        explain_tags: Some(vec!["tof_threshold_crossed".to_string()]),
+        direction_confidence: Some(confidence.clamp(0.0, 100.0)),
+        perp_tof_metrics: None,
+        perp_score: None,
+        perp_candidate_type: None,
+        final_candidate_type: Some("tof_vpin_anomaly".to_string()),
+        metrics_direction: Some(direction),
+        advanced_tof_metrics: None,
+        advanced_score: None,
+        advanced_candidate_type: None,
+        main_force_score: None,
+        extreme_impact_score: None,
+        structure_bias: None,
+        market_structure_confidence: None,
+        market_structure_data_quality: None,
+        market_structure_severity: None,
+        regime_type: None,
+        spot_score: None,
+        contract_score: None,
+        cross_confirm_score: None,
+        main_force_confirmed: None,
+        signal_agreement: None,
+        source_coverage: None,
+        oi_score: None,
+        liquidation_score: None,
+        test: None,
+    })
+}
+
+fn env_score(key: &str, default: f64) -> f64 {
+    std::env::var(key)
+        .ok()
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
+        .unwrap_or(default)
+}
+
+fn env_usize(key: &str, default: usize) -> usize {
+    std::env::var(key)
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(default)
+}
+
+fn evaluate_tof_anomaly_gate(
+    signal: &DiscordNotificationRequest,
+    gate: &AlertGate,
+    mode: DiscordAlertMode,
+    auto_push_enabled: bool,
+    dry_run: bool,
+    configured: bool,
+) -> AlertGateDecision {
+    let score = signal.score.unwrap_or(0);
+    let confidence = signal.confidence.unwrap_or(0.0);
+    let data_quality = signal.data_quality.unwrap_or(0.0);
+    let mut decision = AlertGateDecision {
+        allowed: true,
+        reason: "passed",
+        severity_allowed: true,
+        score,
+        confidence,
+        data_quality,
+        min_score: gate.min_score,
+        min_confidence: gate.min_confidence,
+        min_data_quality: gate.min_data_quality,
+        auto_push_enabled,
+        dry_run,
+        configured,
+    };
+    if !signal.server_evidence_verified {
+        decision.allowed = false;
+        decision.reason = "authoritative_evidence_unavailable";
+    } else if signal.tof_metrics.is_none() || score > 100 {
+        decision.allowed = false;
+        decision.reason = "invalid_authoritative_evidence";
+    } else if signal
+        .tof_metrics
+        .as_ref()
+        .and_then(|metrics| {
+            tof_anomaly_evidence(
+                metrics,
+                chrono::Utc::now().timestamp_millis(),
+                env_usize("TOF_DISCORD_MIN_BUCKETS", 10),
+                env_score("TOF_DISCORD_VPIN_THRESHOLD", 70.0),
+                env_score("TOF_DISCORD_RELATIVE_VPIN_THRESHOLD", 90.0),
+                env_score("TOF_DISCORD_TOF_THRESHOLD", 75.0),
+            )
+        })
+        .is_none()
+    {
+        decision.allowed = false;
+        decision.reason = "independent_evidence_unavailable";
+    } else if matches!(mode, DiscordAlertMode::Auto) && !auto_push_enabled {
+        decision.allowed = false;
+        decision.reason = "auto_disabled";
+    } else if score < gate.min_score {
+        decision.allowed = false;
+        decision.reason = "score_below_threshold";
+    } else if confidence < gate.min_confidence {
+        decision.allowed = false;
+        decision.reason = "confidence_below_threshold";
+    } else if data_quality < gate.min_data_quality {
+        decision.allowed = false;
+        decision.reason = "data_quality_below_threshold";
+    } else if dry_run && !matches!(mode, DiscordAlertMode::Preview) {
+        decision.allowed = false;
+        decision.reason = "dry_run";
+    } else if !configured && !matches!(mode, DiscordAlertMode::Preview) {
+        decision.allowed = false;
+        decision.reason = "webhook_missing";
+    }
+    decision
 }
 
 fn evaluate_short_toxic_gate(

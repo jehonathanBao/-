@@ -1,4 +1,5 @@
 import axios from "axios";
+import { isVolumeRatingSnapshot, normalizeSavedRatingEvidence, volumeRatingLabel, volumeRatingMatchesGrade } from "./contractWhaleRatingEvidence.js";
 
 export const CWM_MAX_PRICE_DEVIATION_PCT = 5;
 const DEFAULT_REQUEST_TIMEOUT_MS = 8_000;
@@ -420,6 +421,40 @@ export async function fetchContractWhaleHistory(filters = {}) {
   }
 }
 
+export async function fetchContractWhaleRatingHealth() {
+  const baseURL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+  try {
+    const response = await fetchJsonWithTimeout(`${baseURL}/api/contract-whale/rating-health`, { timeoutMs: 4_000 });
+    return response.data?.snapshot
+      ? { ...response.data.snapshot, scope: response.data.scope || "global" }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchContractWhaleV42Gate() {
+  const baseURL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+  try {
+    const response = await fetchJsonWithTimeout(`${baseURL}/api/contract-whale/v42-gate`, { timeoutMs: 4_000 });
+    return response.data?.gate
+      ? { ...response.data.gate, scope: response.data.scope || "global" }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchContractWhaleV3Calibration() {
+  const baseURL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+  try {
+    const response = await fetchJsonWithTimeout(`${baseURL}/api/contract-whale/calibration-v3`, { timeoutMs: 5_000 });
+    return response.data || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchContractWhaleEvents(filters = {}) {
   const baseURL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
   try {
@@ -706,9 +741,9 @@ export async function fetchContractRetentionStatus() {
   } catch {
     return {
       flowRetentionDays: 14,
-      signalRetentionDays: 365,
-      signalProtectSeverityS: true,
-      signalProtectNetVolumeBtc: 500,
+      signalRetentionDays: 7,
+      impactBRetentionDays: 90,
+      signalProtectImpactAS: true,
       cleanupIntervalHours: 1,
       tables: {
         contractFlow1s: { rowCount: null, reason: "query_failed" },
@@ -879,7 +914,7 @@ function normalizeRiskContext(context = {}) {
 function normalizeLiquidityBehavior(item = {}) {
   return {
     behavior: item.behavior || "order_block_behavior",
-    label: item.label || "Order Block",
+    label: item.label || "匿名成交流观察",
     strengthScore: Number(item.strengthScore ?? item.strength_score ?? 0),
     confidence: Number(item.confidence ?? 0),
     reason: item.reason || "当前结构暂无额外解释。",
@@ -907,7 +942,7 @@ function normalizeRankedEvent(item = {}) {
 function normalizeOpportunityZone(item = {}) {
   return {
     zoneType: item.zoneType || item.zone_type || "order_block_zone",
-    label: item.label || "Order Block",
+    label: item.label || "匿名成交流观察",
     lowPrice: Number(item.lowPrice ?? item.low_price ?? 0),
     highPrice: Number(item.highPrice ?? item.high_price ?? 0),
     rangeLabel: item.rangeLabel || item.range_label || "N/A",
@@ -1038,30 +1073,15 @@ function normalizeVolumeDisplayMeta(item, context, fallbackWindowSec = null, fal
   };
 }
 
-function impactLevelFromLegacySignals(dynamicThresholdLevel, percentileLevel, impactScore) {
-  const percentile = numberOrNull(percentileLevel);
-  const score = numberOrNull(impactScore);
-  const threshold = String(dynamicThresholdLevel || "").toLowerCase();
-
-  if (percentile !== null) {
-    if (percentile > 97) return "S";
-    if (percentile >= 90) return "A";
-    if (percentile >= 80) return "B";
-  }
-
-  if (score !== null) {
-    if (score > 5) return "S";
-    if (score >= 3) return "A";
-    if (score >= 1.8) return "B";
-  }
-
-  if (threshold === "s") return "S";
-  if (threshold === "critical") return "A";
-  if (threshold === "high") return "B";
+function impactLevelFromLegacySignals(_dynamicThresholdLevel, percentileLevel, impactScore, zScore) {
+  // There is one rating truth source: the persisted event-owned V3
+  // assessment. Legacy detector metrics are display evidence only and must
+  // never manufacture a second client-side grade.
   return "C";
 }
 
 function impactLevelToSignalLevel(impactLevel) {
+  if (impactLevel === "UNRATED") return "N/A";
   if (impactLevel === "S") return "S";
   if (impactLevel === "A") return "L3";
   if (impactLevel === "B") return "L2";
@@ -1069,6 +1089,7 @@ function impactLevelToSignalLevel(impactLevel) {
 }
 
 function impactLevelToSignalLabel(impactLevel) {
+  if (impactLevel === "UNRATED") return "RATING PENDING";
   if (impactLevel === "S") return "SHOCK IMPACT EVENT";
   if (impactLevel === "A") return "HIGH IMPACT EVENT";
   if (impactLevel === "B") return "MEDIUM IMPACT EVENT";
@@ -1076,6 +1097,7 @@ function impactLevelToSignalLabel(impactLevel) {
 }
 
 function impactLevelToNormalizedStrength(impactLevel) {
+  if (impactLevel === "UNRATED") return "PENDING";
   if (impactLevel === "S") return "EXTREME";
   if (impactLevel === "A") return "HIGH";
   if (impactLevel === "B") return "MEDIUM";
@@ -1099,42 +1121,69 @@ function resolveOiAvailable(item = {}, classification = {}) {
   return false;
 }
 
-function resolveImpactNormalization(item, { dynamicThresholdLevel = null, impactScoreFallback = null, percentileFallback = null } = {}) {
-  const impactScore =
-    numberOrNull(item?.impactScore ?? item?.impact_score) ??
-    numberOrNull(impactScoreFallback);
+function resolveImpactNormalization(item, { dynamicThresholdLevel = null, percentileFallback = null, symbol = item?.symbol || "BTC", ratingSource = item } = {}) {
+  const impactScore = numberOrNull(item?.impactScore ?? item?.impact_score);
   const zScore = numberOrNull(item?.zScore ?? item?.z_score ?? item?.impactZScore ?? item?.impact_z_score);
   const percentile =
     numberOrNull(item?.percentile ?? item?.percentile_level) ??
     numberOrNull(percentileFallback);
-  const explicitImpactLevel = item?.impactLevel ?? item?.impact_level;
-  const impactLevel = explicitImpactLevel
-    ? String(explicitImpactLevel).toUpperCase()
-    : impactLevelFromLegacySignals(
-        dynamicThresholdLevel ?? item?.dynamicThresholdLevel ?? item?.dynamic_threshold_level,
-        percentile,
-        impactScore,
-      );
-  const explicitSignalLevel = item?.signalLevel ?? item?.signal_level;
-  const explicitSignalLabel = item?.signalLabel ?? item?.signal_label;
-  const explicitNormalizedStrength = item?.normalizedStrength ?? item?.normalized_strength;
-
+  const impactGradeVersion = item?.impactGradeVersion ?? item?.impact_grade_version ?? null;
+  const namedImpactGrade = item?.impactGrade ?? item?.impact_grade ?? null;
+  const impactGradeState = String(
+    item?.impactGradeState ?? item?.impact_grade_state ?? "evidence_insufficient",
+  ).toLowerCase();
+  const impactReasonCodes = normalizeStringArray(item?.impactReasonCodes ?? item?.impact_reason_codes);
+  const unavailableReason = impactReasonCodes[0] || "baseline_insufficient";
+  // `impactLevel` predates V3. It is trusted only when the backend attaches a
+  // versioned assessment snapshot; otherwise a legacy A/S must fail closed.
+  const canonicalGrade =
+    namedImpactGrade ??
+    (impactGradeVersion ? item?.impactLevel ?? item?.impact_level ?? null : null);
+  const normalizedGrade = canonicalGrade ? String(canonicalGrade).toUpperCase() : null;
+  const rawImpactEvidence = item?.impactEvidence ?? item?.impact_evidence;
+  const impactEvidence = normalizeSavedRatingEvidence(rawImpactEvidence, isVolumeRatingSnapshot(impactGradeVersion, rawImpactEvidence));
+  const assessmentStatus = String(
+    item?.assessmentStatus ?? item?.assessment_status ??
+      (impactReasonCodes.includes("v3_assessment_failed") ? "assessment_failed" :
+        impactReasonCodes.includes("evidence_missing") ? "evidence_missing" :
+          impactReasonCodes.includes("historical_baseline_unavailable") ? "historical_baseline_unavailable" :
+            impactReasonCodes.includes("baseline_warming_up") ? "baseline_warming_up" :
+          impactGradeState === "confirmed" ? "graded" :
+            impactGradeState === "provisional" || impactReasonCodes.includes("v3_assessment_unavailable")
+              ? "assessment_pending" : "baseline_insufficient")
+  ).toLowerCase();
+  const volumeSnapshot = isVolumeRatingSnapshot(impactGradeVersion, rawImpactEvidence);
+  const gradeUnavailable = !["C", "B", "A", "S"].includes(normalizedGrade)
+    || volumeSnapshot && !volumeRatingMatchesGrade(impactGradeVersion, impactEvidence, normalizedGrade, symbol, ratingSource)
+    || !(impactGradeState === "confirmed" && assessmentStatus === "graded"
+      || impactGradeState === "provisional" && assessmentStatus === "assessment_pending");
+  const impactLevel = gradeUnavailable ? "UNRATED" : normalizedGrade;
   return {
     impactScore,
     zScore,
     percentile,
     normalizedScore: clampRatio(numberOrNull(item?.normalizedScore ?? item?.normalized_score) ?? 0),
-    normalizedStrength: explicitNormalizedStrength
-      ? String(explicitNormalizedStrength).toUpperCase()
-      : impactLevelToNormalizedStrength(impactLevel),
+    normalizedStrength: gradeUnavailable ? "PENDING" : impactLevelToNormalizedStrength(impactLevel),
     impactLevel,
-    signalLevel: explicitSignalLevel
-      ? String(explicitSignalLevel).toUpperCase()
-      : impactLevelToSignalLevel(impactLevel),
-    signalLabel: explicitSignalLabel
-      ? String(explicitSignalLabel).toUpperCase()
-      : impactLevelToSignalLabel(impactLevel),
+    impactGrade: impactLevel,
+    impactGradeState,
+    assessmentStatus,
+    impactGradeVersion,
+    impactReasonCodes,
+    impactEvidence,
+    signalLevel: gradeUnavailable ? "N/A" : impactLevelToSignalLevel(impactLevel),
+    signalLabel: volumeSnapshot ? volumeRatingLabel(impactLevel) : gradeUnavailable ? impactUnavailableLabel(unavailableReason) : impactLevelToSignalLabel(impactLevel),
   };
+}
+
+function impactUnavailableLabel(reason) {
+  if (reason === "v3_assessment_unavailable") return "RATING PENDING";
+  if (reason === "v3_assessment_failed") return "RATING ERROR";
+  if (reason === "baseline_warming_up") return "BASELINE WARMING UP";
+  if (reason === "historical_baseline_unavailable") return "HISTORICAL BASELINE UNAVAILABLE";
+  if (reason === "evidence_missing") return "EVIDENCE MISSING";
+  if (reason === "baseline_insufficient") return "BASELINE INSUFFICIENT";
+  return "RATING UNAVAILABLE";
 }
 
 export function normalizeFinalEvent(item, fallbackSymbol = "BTC") {
@@ -1150,7 +1199,7 @@ export function normalizeFinalEvent(item, fallbackSymbol = "BTC") {
   } = item && typeof item === "object" ? item : {};
   const sourceSignal = nestedSource ? { ...nestedSource, ...itemFields } : itemFields;
   const eventSymbol = item?.symbol || sourceSignal.symbol || fallbackSymbol || "BTC";
-  const signal = normalizeContractWhaleSignal(sourceSignal, eventSymbol);
+  const signal = normalizeContractWhaleSignal(sourceSignal, eventSymbol, item);
   const sourceSignalIds = normalizeRawStringArray(item?.sourceSignalIds);
   const eventId = item?.eventId ? String(item.eventId) : (signal.eventLifecycle?.eventId || signal.id);
   const eventType = item?.eventType ? String(item.eventType) : signal.signalType;
@@ -1172,7 +1221,9 @@ export function normalizeFinalEvent(item, fallbackSymbol = "BTC") {
   const priceMovePct = numberOrNull(item?.priceMovePct) ?? signal.priceMovePct;
   const dominance = clampRatio(numberOrNull(item?.dominance) ?? signal.dominance);
   const rawVolume = numberOrNull(item?.rawVolume) ?? volume;
-  const impact = resolveImpactNormalization(item, {
+  const impact = resolveImpactNormalization(sourceSignal, {
+    symbol: eventSymbol,
+    ratingSource: item,
     dynamicThresholdLevel: signal.dynamicThresholdLevel,
     impactScoreFallback: signal.dynamicMultiple,
     percentileFallback: signal.percentileLevel,
@@ -1194,8 +1245,17 @@ export function normalizeFinalEvent(item, fallbackSymbol = "BTC") {
     normalizedScore: impact.normalizedScore,
     normalizedStrength: impact.normalizedStrength,
     impactLevel: impact.impactLevel,
+    impactGrade: impact.impactGrade,
+    impactGradeState: impact.impactGradeState,
+    assessmentStatus: impact.assessmentStatus,
+    impactGradeVersion: impact.impactGradeVersion,
+    impactReasonCodes: impact.impactReasonCodes,
+    impactEvidence: impact.impactEvidence,
+    relativeRank: numberOrNull(item?.relativeRank ?? item?.relative_rank),
     signalLevel: impact.signalLevel,
     signalLabel: impact.signalLabel,
+    behaviorAssessment: normalizeBehaviorAssessment(item?.behaviorAssessment ?? item?.behavior_assessment),
+    multiHorizonImpact: normalizeMultiHorizonImpact(item?.multiHorizonImpact ?? item?.multi_horizon_impact),
     volume,
     totalVolumeBtc: volume,
     netVolume,
@@ -1225,13 +1285,16 @@ export function normalizeFinalEvent(item, fallbackSymbol = "BTC") {
     falseEventFlags,
     sourceSignalIds,
   };
+  const nestedSignal = nestedSource && isVolumeRatingSnapshot(impact.impactGradeVersion, sourceSignal.impactEvidence ?? sourceSignal.impact_evidence)
+    ? normalizeContractWhaleSignal(nestedSource, eventSymbol, item) : signal;
 
   return {
     ...signal,
+    ...(nestedSource ? { sourceSignal: { ...nestedSignal, ...impact } } : {}),
     id: eventId,
     eventId,
     finalEventId: eventId,
-    sourceSignalId: item?.sourceSignalId || signal.id,
+    sourceSignalId: item?.sourceSignalId || nestedSignal.id,
     rawVolume,
     impactScore: impact.impactScore,
     zScore: impact.zScore,
@@ -1239,6 +1302,15 @@ export function normalizeFinalEvent(item, fallbackSymbol = "BTC") {
     normalizedScore: impact.normalizedScore,
     normalizedStrength: impact.normalizedStrength,
     impactLevel: impact.impactLevel,
+    impactGrade: impact.impactGrade,
+    impactGradeState: impact.impactGradeState,
+    assessmentStatus: impact.assessmentStatus,
+    impactGradeVersion: impact.impactGradeVersion,
+    impactReasonCodes: impact.impactReasonCodes,
+    impactEvidence: impact.impactEvidence,
+    behaviorAssessment: normalizeBehaviorAssessment(item?.behaviorAssessment ?? item?.behavior_assessment),
+    multiHorizonImpact: normalizeMultiHorizonImpact(item?.multiHorizonImpact ?? item?.multi_horizon_impact),
+    relativeRank: numberOrNull(item?.relativeRank ?? item?.relative_rank),
     signalLevel: impact.signalLevel,
     signalLabel: impact.signalLabel,
     ts: numberOrNull(item?.endTime) ?? signal.ts,
@@ -1405,7 +1477,40 @@ export function normalizeContractEvent(item, fallbackSymbol = "BTC") {
   };
 }
 
-export function normalizeContractWhaleSignal(item, fallbackSymbol = "BTC") {
+function normalizePassiveExecutionEvidence(value) {
+  const unavailable = { status: "unavailable", side: "unknown", coverage: 0, independentBins: 0 };
+  if (!value || typeof value !== "object" || !Number.isFinite(value.coverage) || value.coverage < 0 || value.coverage > 1) return unavailable;
+  const bins = numberOrNull(value.independentBins) ?? 0;
+  const matched = numberOrNull(value.matchedNotionalUsd) ?? 0;
+  const replenished = numberOrNull(value.replenishedNotionalUsd) ?? 0;
+  const supported = value.version === "binance_passive_v1" && value.status === "supported" && value.coverage >= 0.9 && bins >= 3 &&
+    ["buy", "sell"].includes(value.side) && matched >= 1000000 && replenished >= matched * 0.25 && replenished <= matched;
+  return {
+    version: String(value.version || "").slice(0, 80),
+    status: supported ? "supported" : "insufficient_evidence",
+    side: supported ? value.side : "unknown", coverage: value.coverage,
+    independentBins: Math.max(0, Math.floor(bins)), windowSec: numberOrNull(value.windowSec),
+    assessedAtMs: numberOrNull(value.assessedAtMs),
+    matchedNotionalUsd: numberOrNull(value.matchedNotionalUsd),
+    replenishedNotionalUsd: numberOrNull(value.replenishedNotionalUsd),
+    reasons: normalizeStringArray(value.reasons).slice(0, 12),
+  };
+}
+
+function normalizeSustainedFlowEvidence(value) {
+  if (!value || typeof value !== "object" || !Number.isFinite(value.coverage) || value.coverage < 0 || value.coverage > 1) return null;
+  return {
+    version: String(value.version || "").slice(0, 80),
+    status: value.status === "candidate" ? "candidate" : "insufficient_evidence",
+    windowSec: numberOrNull(value.windowSec), coverage: value.coverage,
+    netParticipation: numberOrNull(value.netParticipation),
+    alignedBinFraction: numberOrNull(value.alignedBinFraction),
+    admissionReason: String(value.admissionReason || "high_anomaly_flow").slice(0, 100),
+    processObservations: numberOrNull(value.processObservations) ?? 1,
+  };
+}
+
+export function normalizeContractWhaleSignal(item, fallbackSymbol = "BTC", ratingSource = item) {
   const classification = item?.classificationV2 || item?.classification_v2 || {};
   const evidence = item?.evidence || classification?.evidence || {};
   const totalVolumeBtc = numberOrNull(item.totalVolume) ?? numberOrNull(item.totalVolumeBtc) ?? 0;
@@ -1433,6 +1538,8 @@ export function normalizeContractWhaleSignal(item, fallbackSymbol = "BTC") {
     Boolean(item.priceDeviationFiltered) ||
     (priceDeviationPct !== null && priceDeviationPct > CWM_MAX_PRICE_DEVIATION_PCT);
   const impact = resolveImpactNormalization(item, {
+    symbol: item.symbol || item.quantityUnit || item.baseAsset || fallbackSymbol || "BTC",
+    ratingSource,
     dynamicThresholdLevel: item?.dynamicThresholdLevel ?? item?.dynamic_threshold_level,
     impactScoreFallback: item?.dynamicMultiple ?? item?.dynamic_multiple,
     percentileFallback: item?.percentileLevel ?? item?.percentile_level,
@@ -1452,6 +1559,8 @@ export function normalizeContractWhaleSignal(item, fallbackSymbol = "BTC") {
     baseAsset: item.baseAsset || item.quantityUnit || item.symbol || fallbackSymbol || "BTC",
     quantityUnit: item.quantityUnit || item.baseAsset || item.symbol || fallbackSymbol || "BTC",
     windowSec: numberOrNull(item.windowSec) || 0,
+    passiveExecution: normalizePassiveExecutionEvidence(item.passiveExecution ?? item.passive_execution),
+    sustainedFlow: normalizeSustainedFlowEvidence(item.sustainedFlow ?? item.sustained_flow),
     signalType: item.signalType || "unknown",
     displaySignalType: item.displaySignalType || item.display_signal_type || classification.displaySignalType || classification.display_signal_type || "",
     structureInterpretation:
@@ -1544,6 +1653,13 @@ export function normalizeContractWhaleSignal(item, fallbackSymbol = "BTC") {
     normalizedScore: impact.normalizedScore,
     normalizedStrength: impact.normalizedStrength,
     impactLevel: impact.impactLevel,
+    impactGrade: impact.impactGrade,
+    impactGradeState: impact.impactGradeState,
+    assessmentStatus: impact.assessmentStatus,
+    impactGradeVersion: impact.impactGradeVersion,
+    impactReasonCodes: impact.impactReasonCodes,
+    impactEvidence: impact.impactEvidence,
+    relativeRank: numberOrNull(item?.relativeRank ?? item?.relative_rank),
     signalLevel: impact.signalLevel,
     signalLabel: impact.signalLabel,
     multiExchangeConfirmed: Boolean(item.multiExchangeConfirmed),
@@ -1578,11 +1694,11 @@ export function normalizeContractWhaleSignal(item, fallbackSymbol = "BTC") {
       : activeSources.activeContractSources,
     activeSources,
     spotConfirmation: normalizeSpotConfirmation(item.spotConfirmation),
-    discordEligible: Boolean(item.discordEligible),
-    discordSent: Boolean(item.discordSent),
-    discordSentAt: numberOrNull(item.discordSentAt),
+    discordEligible: item.discordEligible === true,
+    discordSent: item.discordSent === true,
+    discordSentAt: typeof item.discordSentAt === "number" && Number.isSafeInteger(item.discordSentAt) && item.discordSentAt > 0 ? item.discordSentAt : null,
     discordReason: item.discordReason || "not_sent",
-    discordWouldSend: Boolean(item.discordWouldSend),
+    discordWouldSend: item.discordWouldSend === true,
     finalResult: item.finalResult || "contract whale flow candidate",
     ageSec: numberOrNull(item.ageSec ?? item.age_sec),
     isStale: Boolean(item.isStale ?? item.is_stale),
@@ -1596,6 +1712,8 @@ export function normalizeContractWhaleSignal(item, fallbackSymbol = "BTC") {
     marketDriver: normalizeMarketDriver(item.marketDriver),
     eventLifecycle: normalizeEventLifecycle(item.eventLifecycle),
     eventQuality: normalizeEventQuality(item.eventQuality),
+    behaviorAssessment: normalizeBehaviorAssessment(item.behaviorAssessment ?? item.behavior_assessment),
+    multiHorizonImpact: normalizeMultiHorizonImpact(item.multiHorizonImpact ?? item.multi_horizon_impact),
   };
 }
 
@@ -1689,6 +1807,170 @@ function normalizeEventQuality(value) {
   };
 }
 
+function normalizeBehaviorAssessment(value) {
+  if (!value || typeof value !== "object") return null;
+  const evidenceItems = (candidate) =>
+    Array.isArray(candidate)
+      ? candidate.map((item) => ({
+          code: String(item?.code || "unknown"),
+          value: numberOrNull(item?.value),
+        }))
+      : [];
+  const confirmationRule = value.confirmationRule || value.confirmation_rule || {};
+  const invalidationRule = value.invalidationRule || value.invalidation_rule || {};
+  const postEvent = value.postEventValidation || value.post_event_validation;
+  return {
+    behaviorVersion: String(value.behaviorVersion || value.behavior_version || ""),
+    hypothesis: String(value.hypothesis || "unclear").toLowerCase(),
+    directionBias: String(value.directionBias || value.direction_bias || "unknown").toLowerCase(),
+    attribution: String(value.attribution || "unclear").toLowerCase(),
+    confidenceScore: Math.max(0, Math.min(100, Math.round(Number(value.confidenceScore ?? value.confidence_score ?? 0)))),
+    confidenceLevel: String(value.confidenceLevel || value.confidence_level || "low").toLowerCase(),
+    confidenceSemantics: String(value.confidenceSemantics || value.confidence_semantics || ""),
+    decisionState: String(value.decisionState || value.decision_state || "observe").toLowerCase(),
+    supportingEvidence: evidenceItems(value.supportingEvidence || value.supporting_evidence),
+    contradictingEvidence: evidenceItems(value.contradictingEvidence || value.contradicting_evidence),
+    missingEvidence: evidenceItems(value.missingEvidence || value.missing_evidence),
+    confirmationRule: {
+      code: String(confirmationRule.code || "closed_price_break_with_oi_and_binance_spot_perp_alignment"),
+      thresholdBps: Number(confirmationRule.thresholdBps ?? confirmationRule.threshold_bps ?? 0),
+    },
+    invalidationRule: {
+      code: String(invalidationRule.code || "closed_price_reenters_event_range_or_evidence_diverges"),
+      thresholdBps: Number(invalidationRule.thresholdBps ?? invalidationRule.threshold_bps ?? 0),
+    },
+    postEventValidation: postEvent && typeof postEvent === "object"
+      ? {
+          horizon: String(postEvent.horizon || ""),
+          markoutBps: Number(postEvent.markoutBps ?? postEvent.markout_bps ?? 0),
+          signed: postEvent.signed !== false,
+          state: String(postEvent.state || "observe").toLowerCase(),
+        }
+      : null,
+    assessedAtMs: numberOrNull(value.assessedAtMs ?? value.assessed_at_ms),
+    outcomeEvaluatedAtMs: numberOrNull(value.outcomeEvaluatedAtMs ?? value.outcome_evaluated_at_ms),
+  };
+}
+
+function normalizeMultiHorizonImpact(value) {
+  if (!value || typeof value !== "object") return null;
+  const horizons = Array.isArray(value.horizons)
+    ? value.horizons.map((item) => ({
+        horizon: String(item?.horizon || "unknown"),
+        horizonSec: numberOrNull(item?.horizonSec ?? item?.horizon_sec),
+        sampleCount: Math.max(0, Math.round(numberOrNull(item?.sampleCount ?? item?.sample_count) || 0)),
+        medianBps: numberOrNull(item?.medianBps ?? item?.median_bps),
+        netMedianBps: numberOrNull(item?.netMedianBps ?? item?.net_median_bps),
+        p25Bps: numberOrNull(item?.p25Bps ?? item?.p25_bps),
+        p75Bps: numberOrNull(item?.p75Bps ?? item?.p75_bps),
+        mfeBps: numberOrNull(item?.mfeBps ?? item?.mfe_bps),
+        maeBps: numberOrNull(item?.maeBps ?? item?.mae_bps),
+        followThroughRate: numberOrNull(item?.followThroughRate ?? item?.follow_through_rate),
+        structureBreakRate: numberOrNull(item?.structureBreakRate ?? item?.structure_break_rate),
+        state: String(item?.state || "insufficient_data").toLowerCase(),
+        baselineLevel: String(item?.baselineLevel || item?.baseline_level || "none"),
+        cohortSampleCount: Math.max(0, Math.round(numberOrNull(item?.cohortSampleCount ?? item?.cohort_sample_count) || 0)),
+        exactSampleCount: Math.max(0, Math.round(numberOrNull(item?.exactSampleCount ?? item?.exact_sample_count) || 0)),
+        behaviorRegimeSampleCount: Math.max(0, Math.round(numberOrNull(item?.behaviorRegimeSampleCount ?? item?.behavior_regime_sample_count) || 0)),
+        behaviorSampleCount: Math.max(0, Math.round(numberOrNull(item?.behaviorSampleCount ?? item?.behavior_sample_count) || 0)),
+        directionSampleCount: Math.max(0, Math.round(numberOrNull(item?.directionSampleCount ?? item?.direction_sample_count) || 0)),
+        globalSampleCount: Math.max(0, Math.round(numberOrNull(item?.globalSampleCount ?? item?.global_sample_count) || 0)),
+        fallbackSampleCount: Math.max(0, Math.round(numberOrNull(item?.fallbackSampleCount ?? item?.fallback_sample_count) || 0)),
+        expectedLowPrice: numberOrNull(item?.expectedLowPrice ?? item?.expected_low_price),
+        expectedHighPrice: numberOrNull(item?.expectedHighPrice ?? item?.expected_high_price),
+        rating: String(item?.rating || "U").toUpperCase(),
+        sampleFromTs: numberOrNull(item?.sampleFromTs ?? item?.sample_from_ts),
+        sampleToTs: numberOrNull(item?.sampleToTs ?? item?.sample_to_ts),
+        sourcePolicy: String(item?.sourcePolicy || item?.source_policy || "binance_only"),
+        modelMedianBps: numberOrNull(item?.modelMedianBps ?? item?.model_median_bps),
+        modelP25Bps: numberOrNull(item?.modelP25Bps ?? item?.model_p25_bps),
+        modelP75Bps: numberOrNull(item?.modelP75Bps ?? item?.model_p75_bps),
+        modelWeight: numberOrNull(item?.modelWeight ?? item?.model_weight) ?? 0,
+        sampleWeight: numberOrNull(item?.sampleWeight ?? item?.sample_weight) ?? 0,
+        rawSampleCount: Math.max(0, Math.round(numberOrNull(item?.rawSampleCount ?? item?.raw_sample_count) || 0)),
+        effectiveSampleCount: numberOrNull(item?.effectiveSampleCount ?? item?.effective_sample_count) ?? 0,
+        directionProbability: numberOrNull(item?.directionProbability ?? item?.direction_probability),
+        reversalProbability: numberOrNull(item?.reversalProbability ?? item?.reversal_probability),
+        structureBreakProbability: numberOrNull(item?.structureBreakProbability ?? item?.structure_break_probability),
+        confirmationRule: String(item?.confirmationRule || item?.confirmation_rule || ""),
+        invalidationRule: String(item?.invalidationRule || item?.invalidation_rule || ""),
+        dataQuality: numberOrNull(item?.dataQuality ?? item?.data_quality),
+      }))
+    : [];
+  return {
+    forecastVersion: String(value.forecastVersion || value.forecast_version || ""),
+    outcomeAvailabilityPolicy: String(value.outcomeAvailabilityPolicy ?? value.outcome_availability_policy ?? ""),
+    referenceAvailabilityPolicy: String(value.referenceAvailabilityPolicy ?? value.reference_availability_policy ?? ""),
+    sourcePolicy: String(value.sourcePolicy || value.source_policy || "binance_only"),
+    dataStreams: normalizeStringArray(value.dataStreams ?? value.data_streams),
+    dataStreamHealth: Array.isArray(value.dataStreamHealth ?? value.data_stream_health)
+      ? (value.dataStreamHealth ?? value.data_stream_health).map((stream) => ({
+          stream: String(stream?.stream || "unknown"),
+          status: String(stream?.status || "unavailable").toLowerCase(),
+          lastEventTs: numberOrNull(stream?.lastEventTs ?? stream?.last_event_ts),
+          lastReceivedAtMs: numberOrNull(stream?.lastReceivedAtMs ?? stream?.last_received_at_ms),
+          freshnessMs: numberOrNull(stream?.freshnessMs ?? stream?.freshness_ms),
+          reconnectCount: numberOrNull(stream?.reconnectCount ?? stream?.reconnect_count),
+          gapCount: numberOrNull(stream?.gapCount ?? stream?.gap_count),
+          parseFailureCount: numberOrNull(stream?.parseFailureCount ?? stream?.parse_failure_count),
+          degradedReason: stream?.degradedReason ?? stream?.degraded_reason ?? null,
+        }))
+      : [],
+    eventId: String(value.eventId || value.event_id || ""),
+    episodeId: String(value.episodeId || value.episode_id || ""),
+    symbol: String(value.symbol || ""),
+    eventTs: numberOrNull(value.eventTs ?? value.event_ts),
+    marketRegime: String(value.marketRegime || value.market_regime || "unclear"),
+    behavior: String(value.behavior || "unclear"),
+    direction: String(value.direction || "unknown"),
+    impactGrade: String(value.impactGrade || value.impact_grade || "U").toUpperCase(),
+    impactScore: numberOrNull(value.impactScore ?? value.impact_score) || 0,
+    dominantHorizon: String(value.dominantHorizon || value.dominant_horizon || "unknown"),
+    scenarioType: String(value.scenarioType || value.scenario_type || "no_clear_edge"),
+    anomalyIntensity: value.anomalyIntensity ?? value.anomaly_intensity ?? {},
+    evidenceStrength: Math.max(0, Math.min(100, Math.round(numberOrNull(value.evidenceStrength ?? value.evidence_strength) || 0))),
+    binanceEvidenceComplete: Boolean(value.binanceEvidenceComplete ?? value.binance_evidence_complete ?? value.evidenceComplete ?? value.evidence_complete),
+    perpFlowConfirmed: booleanOrNull(value.perpFlowConfirmed ?? value.perp_flow_confirmed),
+    spotFlowConfirmed: booleanOrNull(value.spotFlowConfirmed ?? value.spot_flow_confirmed),
+    oiConfirmed: booleanOrNull(value.oiConfirmed ?? value.oi_confirmed),
+    priceResponseConfirmed: booleanOrNull(value.priceResponseConfirmed ?? value.price_response_confirmed),
+    liquidationObserved: booleanOrNull(value.liquidationObserved ?? value.liquidation_observed),
+    liquidationStreamAvailable: Boolean(value.liquidationStreamAvailable ?? value.liquidation_stream_available),
+    referencePriceAvailable: Boolean(value.referencePriceAvailable ?? value.reference_price_available),
+    missingEvidence: normalizeStringArray(value.missingEvidence ?? value.missing_evidence),
+    degradedReasons: normalizeStringArray(value.degradedReasons ?? value.degraded_reasons),
+    exactSampleCount: Math.max(0, Math.round(numberOrNull(value.exactSampleCount ?? value.exact_sample_count) || 0)),
+    effectiveSampleCount: Math.max(0, Math.round(numberOrNull(value.effectiveSampleCount ?? value.effective_sample_count) || 0)),
+    baselineLevel: String(value.baselineLevel || value.baseline_level || "none"),
+    maturityState: String(value.maturityState || value.maturity_state || "insufficient_data").toLowerCase(),
+    status: String(value.status || "insufficient_data").toLowerCase(),
+    horizons,
+    confirmation: String(value.confirmation || ""),
+    invalidation: String(value.invalidation || ""),
+    tradePlan: value.tradePlan ?? value.trade_plan ?? {},
+    transactionCostBps: numberOrNull(value.transactionCostBps ?? value.transaction_cost_bps),
+    strategyMode: String(value.strategyMode || value.strategy_mode || "experimental_shadow"),
+    productionReady: Boolean(value.productionReady ?? value.production_ready),
+    trainingCutoffTs: numberOrNull(value.trainingCutoffTs ?? value.training_cutoff_ts),
+    computedAtMs: numberOrNull(value.computedAtMs ?? value.computed_at_ms),
+    signalSeverity: String(value.signalSeverity || value.signal_severity || value.impactGrade || "C").toUpperCase(),
+    maturityLevel: String(value.maturityLevel || value.maturity_level || value.maturityState || "M0"),
+    predictionSource: String(value.predictionSource || value.prediction_source || "model_estimate") === "historical_validated"
+      ? "historical_observed"
+      : String(value.predictionSource || value.prediction_source || "model_estimate"),
+    probabilitySemantics: String(value.probabilitySemantics || value.probability_semantics || "uncalibrated_observational_estimate"),
+    modelWeight: numberOrNull(value.modelWeight ?? value.model_weight) ?? 0,
+    sampleWeight: numberOrNull(value.sampleWeight ?? value.sample_weight) ?? 0,
+    rawSampleCount: Math.max(0, Math.round(numberOrNull(value.rawSampleCount ?? value.raw_sample_count) || 0)),
+    nextMaturityThreshold: Math.max(0, Math.round(numberOrNull(value.nextMaturityThreshold ?? value.next_maturity_threshold) || 0)),
+    samplesUntilNextMaturity: Math.max(0, Math.round(numberOrNull(value.samplesUntilNextMaturity ?? value.samples_until_next_maturity) || 0)),
+    directionProbability: numberOrNull(value.directionProbability ?? value.direction_probability),
+    earlyWarning: Boolean(value.earlyWarning ?? value.early_warning),
+    externalAlertEnabled: Boolean(value.externalAlertEnabled ?? value.external_alert_enabled),
+    priorStrength: numberOrNull(value.priorStrength ?? value.prior_strength),
+  };
+}
+
 function normalizeWhaleAction(value) {
   const source = value && typeof value === "object" ? value : {};
   return {
@@ -1735,7 +2017,7 @@ function normalizeLiquidationForce(value) {
   const impact = source.priceImpact && typeof source.priceImpact === "object" ? source.priceImpact : {};
   return {
     activeZone: source.activeZone ? String(source.activeZone) : "neutral",
-    primaryDriver: source.primaryDriver ? String(source.primaryDriver) : (flow.dominantDriver ? String(flow.dominantDriver) : "whale_initiated_flow"),
+    primaryDriver: source.primaryDriver ? String(source.primaryDriver) : (flow.dominantDriver ? String(flow.dominantDriver) : "unknown"),
     longLiquidationPressure: clampScore(numberOrNull(source.longLiquidationPressure) ?? 0),
     shortSqueezePressure: clampScore(numberOrNull(source.shortSqueezePressure) ?? 0),
     stopHuntProbability: clampScore(numberOrNull(source.stopHuntProbability) ?? 0),
@@ -1743,10 +2025,12 @@ function normalizeLiquidationForce(value) {
     estimatedForcedSizeUsd: numberOrNull(source.estimatedForcedSizeUsd) ?? 0,
     zones: Array.isArray(source.zones) ? source.zones.map(normalizeLiquidationZone) : [],
     flowAttribution: {
-      whalePct: clampRatio(numberOrNull(flow.whalePct) ?? 1),
+      whalePct: clampRatio(numberOrNull(flow.whalePct) ?? 0),
       retailPct: clampRatio(numberOrNull(flow.retailPct) ?? 0),
       liquidationPct: clampRatio(numberOrNull(flow.liquidationPct) ?? 0),
-      dominantDriver: flow.dominantDriver ? String(flow.dominantDriver) : "whale_initiated_flow",
+      unknownPct: clampRatio(numberOrNull(flow.unknownPct) ?? (1 - clampRatio(numberOrNull(flow.liquidationPct) ?? 0))),
+      semantics: String(flow.semantics || "actor_attribution_unavailable"),
+      dominantDriver: flow.dominantDriver ? String(flow.dominantDriver) : "unknown",
     },
     priceImpact: {
       whaleImpact: numberOrNull(impact.whaleImpact) ?? 0,
@@ -1772,14 +2056,14 @@ function normalizeLiquidationZone(value) {
 function normalizeMarketDriver(value) {
   const source = value && typeof value === "object" ? value : {};
   return {
-    primaryDriver: source.primaryDriver ? String(source.primaryDriver) : "whale_intent",
-    marketState: source.marketState ? String(source.marketState) : "whale_led_expansion",
-    whaleIntentPct: clampRatio(numberOrNull(source.whaleIntentPct) ?? 1),
+    primaryDriver: source.primaryDriver ? String(source.primaryDriver) : "unknown",
+    marketState: source.marketState ? String(source.marketState) : "unknown",
+    whaleIntentPct: clampRatio(numberOrNull(source.whaleIntentPct) ?? 0),
     liquidityForcingPct: clampRatio(numberOrNull(source.liquidityForcingPct) ?? 0),
     derivativesPressurePct: clampRatio(numberOrNull(source.derivativesPressurePct) ?? 0),
     reflexivityPct: clampRatio(numberOrNull(source.reflexivityPct) ?? 0),
     components: Array.isArray(source.components) ? source.components.map(normalizeMarketDriverComponent) : [],
-    interpretation: source.interpretation ? String(source.interpretation) : "价格主要由主动资金流驱动。",
+    interpretation: source.interpretation ? String(source.interpretation) : "驱动归因不可用。",
   };
 }
 
@@ -2137,7 +2421,12 @@ function normalizeRawStringArray(value) {
 function buildContractWhaleQuery(filters) {
   const params = new URLSearchParams();
   Object.entries(filters || {}).forEach(([key, value]) => {
-    if (value === null || value === undefined || value === "" || value === "all") return;
+    if (
+      value === null
+      || value === undefined
+      || value === ""
+      || typeof value === "string" && value.trim().toLowerCase() === "all"
+    ) return;
     params.set(key, String(value));
   });
   return params.toString();
@@ -2177,6 +2466,10 @@ function numberOrNull(value) {
   }
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
+}
+
+function booleanOrNull(value) {
+  return typeof value === "boolean" ? value : null;
 }
 
 function normalizeExchanges(exchanges) {
@@ -2243,7 +2536,12 @@ function normalizeStringMap(value) {
 
 function normalizeTrend60s(trend, symbol = "BTC") {
   const source = trend && typeof trend === "object" ? trend : {};
+  const rawBuy = source.buyVolume ?? source.buyVolumeBtc;
+  const rawSell = source.sellVolume ?? source.sellVolumeBtc;
+  const validFlowQuantity = value => (typeof value === "number" || typeof value === "string" && value.trim() !== "") && Number.isFinite(Number(value)) && Number(value) >= 0;
   return {
+    // Additive display provenance: legacy consumers keep their existing zero defaults.
+    flowAvailable: source.flowAvailable !== false && validFlowQuantity(rawBuy) && validFlowQuantity(rawSell),
     symbol: source.symbol || source.quantityUnit || source.baseAsset || symbol || "BTC",
     baseAsset: source.baseAsset || source.quantityUnit || source.symbol || symbol || "BTC",
     quantityUnit: source.quantityUnit || source.baseAsset || source.symbol || symbol || "BTC",

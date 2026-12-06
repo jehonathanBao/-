@@ -29,6 +29,7 @@ pub async fn healthz() -> Json<serde_json::Value> {
         "ok": true,
         "readOnly": true,
         "runtimeModified": false,
+        "sourceRevision": option_env!("BUILD_GIT_SHA").unwrap_or("development"),
         "status": "healthy"
     }))
 }
@@ -393,6 +394,10 @@ fn build_market_data_quality_summary(
         event_bus_dropped_events: snapshot.event_bus_dropped_events,
         event_bus_send_errors: snapshot.event_bus_send_errors,
         flow_window_lagged_events: snapshot.flow_window_lagged_events,
+        flow_window_last_lagged_at_ms: snapshot.flow_window_last_lagged_at_ms,
+        flow_window_lag_time_basis: "consumer_detection_wall_clock_not_gap_interval",
+        flow_window_lag_scope: "shared_market_data_consumer_all_venues_and_types",
+        flow_window_lag_count_basis: "reported_skipped_bus_messages_min_one_per_report_not_trade_count",
         markout_lagged_events: snapshot.markout_lagged_events,
         vpin_lagged_events: snapshot.vpin_lagged_events,
         recent_lagged_events,
@@ -761,4 +766,30 @@ fn ensure_dir_writable(path: &FsPath) -> std::io::Result<()> {
     fs::write(&probe, b"ready")?;
     fs::remove_file(probe)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod flow_lag_api_tests {
+    use super::build_market_data_quality_summary;
+    use crate::{market_data::quality::MarketDataQualityTracker, types::flow::FlowState};
+
+    #[test]
+    fn flow_lag_api_exposes_detection_time_without_implying_window_integrity() {
+        let tracker = MarketDataQualityTracker::default();
+        let flow = FlowState {symbol:"BTC".into(),updated_at:1,windows:Default::default()};
+        let venues = Default::default();
+        tracker.record_markout_lagged(1);
+        let other=serde_json::to_value(build_market_data_quality_summary(tracker.snapshot(),&flow,&venues)).unwrap();
+        assert!(other["flowWindowLastLaggedAtMs"].is_null());
+        assert!(other["lastLaggedAtMs"].as_i64().is_some());
+        assert_eq!(other["flowWindowLagTimeBasis"],"consumer_detection_wall_clock_not_gap_interval");
+        assert_eq!(other["flowWindowLagScope"],"shared_market_data_consumer_all_venues_and_types");
+        assert_eq!(other["flowWindowLagCountBasis"],"reported_skipped_bus_messages_min_one_per_report_not_trade_count");
+        tracker.record_flow_window_lagged(2);
+        let own=serde_json::to_value(build_market_data_quality_summary(tracker.snapshot(),&flow,&venues)).unwrap();
+        assert!(own["flowWindowLastLaggedAtMs"].as_i64().is_some_and(|v|v>0));
+        assert_eq!(own["flowWindowLaggedEvents"],2);
+        assert_eq!(own["flowWindowLagTimeBasis"],"consumer_detection_wall_clock_not_gap_interval");
+        assert_eq!(own["status"],other["status"]);
+    }
 }

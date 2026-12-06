@@ -24,6 +24,8 @@ body {
   color: #e5edf7;
 }
 
+/* The current control-room visual system lives in styles/control-room.css. */
+
 .workspace-shell {
   --workspace-bg: #090c10;
   --workspace-panel: #0d1116;
@@ -103,7 +105,7 @@ body {
 
 .workspace-command-metrics {
   display: grid;
-  grid-template-columns: repeat(3, minmax(145px, auto)) 54px;
+  grid-template-columns: repeat(4, minmax(130px, auto)) 54px;
   align-items: stretch;
 }
 
@@ -724,7 +726,7 @@ body {
   }
 
   .workspace-command-metrics {
-    grid-template-columns: repeat(2, minmax(145px, auto)) 54px;
+    grid-template-columns: repeat(3, minmax(130px, auto)) 54px;
   }
 
   .workspace-command-clock {
@@ -1214,6 +1216,12 @@ body {
   border-bottom: 1px solid #1f252c;
   color: #aeb8c2;
   vertical-align: middle;
+}
+
+.contract-impact-badge {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .contract-event-table tbody tr {

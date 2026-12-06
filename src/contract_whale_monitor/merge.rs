@@ -32,6 +32,9 @@ pub fn merge_contract_whale_signals(
 }
 
 fn same_merge_group(left: &ContractWhaleSignal, right: &ContractWhaleSignal) -> bool {
+    // Process snapshots must reach the lifecycle join intact, including their
+    // earliest window and canonical grade namespace.
+    if left.sustained_flow.is_some() || right.sustained_flow.is_some() { return false; }
     left.symbol.eq_ignore_ascii_case(&right.symbol)
         && left.direction == right.direction
         && left.signal_type == right.signal_type
@@ -77,6 +80,7 @@ fn event_price(signal: &ContractWhaleSignal) -> Option<f64> {
 }
 
 fn absorb_merged_signal(keeper: &mut ContractWhaleSignal, merged: &ContractWhaleSignal) {
+    preserve_discord_delivery(keeper, merged.discord_sent, merged.discord_sent_at);
     push_unique(&mut keeper.merged_from, merged.id.clone());
     for id in &merged.merged_from {
         push_unique(&mut keeper.merged_from, id.clone());
@@ -103,6 +107,22 @@ fn absorb_merged_signal(keeper: &mut ContractWhaleSignal, merged: &ContractWhale
         (keeper.liquidation_long_btc + keeper.liquidation_short_btc) / keeper.total_volume_btc,
     );
     keeper.multi_exchange_confirmed |= merged.multi_exchange_confirmed;
+}
+
+/// Delivery belongs to the whole event, independently of the winning price /
+/// volume snapshot. Never invent a timestamp when a legacy receipt lacks one.
+pub(super) fn preserve_discord_delivery(
+    keeper: &mut ContractWhaleSignal,
+    sent: bool,
+    sent_at: Option<i64>,
+) {
+    let existing_at = keeper.discord_sent.then_some(keeper.discord_sent_at).flatten();
+    let incoming_at = sent.then_some(sent_at).flatten();
+    if keeper.discord_sent || sent {
+        keeper.discord_sent = true;
+        keeper.discord_sent_at = existing_at.max(incoming_at);
+        keeper.discord_reason = "sent".to_string();
+    }
 }
 
 fn push_unique(values: &mut Vec<String>, value: String) {

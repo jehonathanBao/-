@@ -151,6 +151,7 @@ fn sweep_state(direction: SweepDirection) -> SweepState {
 
 fn vpin_state(high: bool, spike: bool, extreme: bool) -> VpinState {
     VpinState {
+        source_times: Default::default(),
         symbol: "BTC-PERP".to_string(),
         updated_at: 5_000,
         metrics: VpinMetrics {

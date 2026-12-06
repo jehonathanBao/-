@@ -1,0 +1,1 @@
+Monitor Pixel: original 5x7 bitmap-outline glyphs generated for this project. No third-party font data. Generator: .runtime/pixel-nav-dark-20261002/build-font.py.

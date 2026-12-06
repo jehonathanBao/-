@@ -132,7 +132,16 @@ impl ToxicService {
             ));
             loop {
                 interval.tick().await;
-                service.compute_once(now_ms());
+                // Capture the original tick clock before waiting; completing a
+                // slow database write must not renew the observation timestamp.
+                let cutoff = now_ms();
+                let worker = service.clone();
+                if tokio::task::spawn_blocking(move || worker.compute_once(cutoff))
+                    .await.is_err()
+                {
+                    tracing::warn!("toxic_compute_worker_failed");
+                    break;
+                }
             }
         });
         *self.task.write() = Some(handle);

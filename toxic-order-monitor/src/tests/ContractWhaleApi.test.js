@@ -1,4 +1,5 @@
 import axios from "axios";
+import { savedBtcRatingEvidence } from "./btcRatingFixtures.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   fetchContractEventDebugCounts,
@@ -10,7 +11,9 @@ import {
   fetchContractWhaleLatencyDebug,
   fetchContractWhaleLatest,
   fetchContractWhaleRawFlowDebug,
+  fetchContractWhaleRatingHealth,
   fetchContractWhaleSummary,
+  fetchContractWhaleV42Gate,
   fetchFinalEvents,
   fetchFinalEventsV2,
   fetchJsonWithTimeout,
@@ -20,6 +23,24 @@ import {
   normalizePlatformStatus,
 } from "../api/contractWhale.js";
 
+describe("global contract diagnostics", () => {
+  it("preserves the envelope scope when extracting the shared gate", async () => {
+    axios.get.mockResolvedValueOnce({ data: {
+      scope: "global", dataState: "fresh",
+      gate: { armed: true, cohorts: [{ cohortKey: "BTC:15m:bearish", state: "OPEN" }] },
+    } });
+    expect(await fetchContractWhaleV42Gate()).toMatchObject({
+      scope: "global", armed: true,
+    });
+    axios.get.mockResolvedValueOnce({ data: {
+      scope: "global", snapshot: { assessmentCount: 12 },
+    } });
+    expect(await fetchContractWhaleRatingHealth()).toMatchObject({
+      scope: "global", assessmentCount: 12,
+    });
+  });
+});
+
 vi.mock("axios", () => ({
   default: {
     get: vi.fn(),
@@ -27,6 +48,116 @@ vi.mock("axios", () => ({
 }));
 
 describe("contract whale api", () => {
+  it("preserves saved rating evidence independently from the canonical B grade", () => {
+    const impactEvidence = savedBtcRatingEvidence();
+    const signal = normalizeContractWhaleSignal({ id: "saved-rating", symbol: "BTC",
+      impactGrade: "B", impactGradeState: "confirmed", assessmentStatus: "graded", impactScore: 0.62, impactEvidence });
+    expect(signal.impactGrade).toBe("B");
+    expect(signal.impactScore).toBe(0.62);
+    expect(signal.impactEvidence.assessmentInputs).toEqual(impactEvidence.assessmentInputs);
+    expect(signal.impactEvidence.gradeChecks).toEqual(impactEvidence.gradeChecks);
+    expect(signal.impactEvidence.nextTierMissing).toEqual(impactEvidence.nextTierMissing);
+    expect(signal.impactEvidence.tailSupport).toEqual(impactEvidence.tailSupport);
+    expect(signal.impactEvidence.shadowAssessment).toEqual(impactEvidence.shadowAssessment);
+    const historical = normalizeContractEvent({ eventId: "saved-final", symbol: "BTC", sourceSignal: {},
+      impactGrade: "B", impactGradeVersion: "cwm_impact_v3_5", impactGradeState: "confirmed", assessmentStatus: "graded", impactEvidence });
+    expect(historical.impactEvidence.nextTierMissing).toEqual(impactEvidence.nextTierMissing);
+    expect(historical.finalEvent.impactEvidence.shadowAssessment).toEqual(impactEvidence.shadowAssessment);
+    expect(historical.impactGrade).toBe("B");
+  });
+
+  it("keeps absent historical inputs unknown and rejects malformed saved numeric and boolean values", () => {
+    const old = normalizeContractWhaleSignal({ id: "old-rating", impactEvidence: {} });
+    expect(old.impactEvidence.assessmentInputs).toBeNull();
+    expect(old.impactEvidence.gradeChecks).toEqual([]);
+    expect(old.impactEvidence.nextTierMissing).toBeNull();
+    expect(old.impactEvidence.tailSupport).toBeNull();
+    expect(old.impactEvidence.shadowAssessment).toBeNull();
+    const malformed = savedBtcRatingEvidence();
+    malformed.assessmentInputs.totalVolumeNative = true;
+    delete malformed.assessmentInputs.eligibleSources;
+    malformed.gradeChecks[0].checks[0] = { code: "robust_z", passed: "true", actual: Infinity, threshold: false, unit: "Z" };
+    malformed.shadowAssessment.candidateAMinRobustZ = Infinity;
+    const result = normalizeContractWhaleSignal({ id: "malformed-rating", impactEvidence: malformed }).impactEvidence;
+    expect(result.assessmentInputs.totalVolumeNative).toBeNull();
+    expect(result.assessmentInputs.eligibleSources).toBeNull();
+    expect(result.gradeChecks[0].checks[0]).toMatchObject({ passed: null, actual: null, threshold: null, basis: null });
+    expect(result.shadowAssessment.candidateAMinRobustZ).toBeNull();
+  });
+
+  it("does not repurpose a legacy dynamic volume multiple as an impact diagnostic score", () => {
+    expect(normalizeContractWhaleSignal({ id: "legacy-multiple", dynamicMultiple: 9.4 }).impactScore).toBeNull();
+  });
+  it("labels legacy impact provenance and model probabilities as uncalibrated", () => {
+    const signal = normalizeContractWhaleSignal({
+      id: "legacy-impact", symbol: "BTC",
+      multiHorizonImpact: { predictionSource: "historical_validated", directionProbability: 0.75 },
+    });
+    expect(signal.multiHorizonImpact.predictionSource).toBe("historical_observed");
+    expect(signal.multiHorizonImpact.probabilitySemantics).toBe("uncalibrated_observational_estimate");
+  });
+  it.each([{}, { buyVolume: 12 }, { buyVolume: true, sellVolume: 2 }, { buyVolume: -1, sellVolume: 2 }])("marks incomplete pressure quantities unavailable while retaining legacy fields: %j", async quantities => {
+    axios.get.mockResolvedValueOnce({ data: { symbol: "BTC", enabled: true, trend60s: { ...quantities, updatedAtMs: 1788840000000 } } });
+    const payload = await fetchContractWhaleSummary("BTC");
+    expect(payload.summary.trend60s.flowAvailable).toBe(false);
+  });
+  it("retains valid zero pressure data and ETH base units", async () => {
+    axios.get.mockResolvedValueOnce({ data: { symbol: "ETH", enabled: true, trend60s: { buyVolume: 0, sellVolume: 0, updatedAtMs: 1788840000000 } } });
+    const payload = await fetchContractWhaleSummary("ETH");
+    expect(payload.summary.trend60s).toMatchObject({ flowAvailable: true, symbol: "ETH", buyVolumeBtc: 0, sellVolumeBtc: 0 });
+  });
+  it("keeps bounded Binance passive and sustained evidence separate from canonical grade", () => {
+    const value = normalizeContractWhaleSignal({ id: "binance-evidence", symbol: "BTC", ts: 60000,
+      passiveExecution: { version: "binance_passive_v1", status: "supported", side: "buy", coverage: 1,
+        independentBins: 6, matchedNotionalUsd: 1200000, replenishedNotionalUsd: 800000,
+        assessedAtMs: 60000, windowSec: 60, reasons: ["matched_execution_replenishment"] },
+      sustainedFlow: { version: "sustained_public_flow_v2", status: "candidate", windowSec: 900,
+        coverage: 1, netParticipation: 0.06, alignedBinFraction: 0.95,
+        admissionReason: "persistent_low_participation", processObservations: 3 },
+    });
+    expect(value.passiveExecution).toMatchObject({ status: "supported", side: "buy", independentBins: 6 });
+    expect(value.sustainedFlow).toMatchObject({ admissionReason: "persistent_low_participation", netParticipation: 0.06 });
+    expect(value.impactGrade).toBe("UNRATED");
+    expect(normalizeContractWhaleSignal({id:"old"}).passiveExecution.status).toBe("unavailable");
+    expect(normalizeContractWhaleSignal({id:"bad", passiveExecution: {status:"supported",coverage:Infinity}}).passiveExecution.status).toBe("unavailable");
+  });
+
+  it("canonical grade cannot be synthesized from legacy scores or a forecast", () => {
+    for (const fields of [
+      { impactGradeState: "confirmed", assessmentStatus: "evidence_missing", impactGrade: "A" },
+      { impactGradeState: "confirmed", assessmentStatus: "graded", impactGrade: "UNRATED" },
+      { impactGradeState: "confirmed", impactGradeVersion: "cwm_impact_v3_3" },
+    ]) {
+      const signal = normalizeContractWhaleSignal({
+        ...fields, id: "canonical-missing", symbol: "BTC", score: 100,
+        percentile: 100, impactScore: 100, zScore: 10,
+        multiHorizonImpact: { impactGrade: "S", signalSeverity: "S" },
+      });
+      expect(signal.impactGrade).toBe("UNRATED");
+      expect(signal.signalLevel).toBe("N/A");
+    }
+  });
+
+  it("canonical grade normalization keeps actor attribution unknown and price validation separate", () => {
+    const signal = normalizeContractWhaleSignal({ id: "unknown-actors", symbol: "ETH" });
+    expect(signal.liquidationForce.primaryDriver).toBe("unknown");
+    expect(signal.liquidationForce.flowAttribution).toMatchObject({ whalePct: 0, retailPct: 0, unknownPct: 1 });
+    expect(signal.marketDriver.primaryDriver).toBe("unknown");
+    expect(signal.marketDriver.whaleIntentPct).toBe(0);
+    const observed = normalizeContractWhaleSignal({
+      id: "sampled-liquidation", symbol: "ETH",
+      liquidationForce: { primaryDriver: "liquidation_cascade_candidate", flowAttribution: {
+        whalePct: 0, retailPct: 0, liquidationPct: 0.2, unknownPct: 0.8,
+        semantics: "sampled_liquidation_to_flow_ratio_not_participant_shares",
+      } },
+      behaviorAssessment: { confidenceScore: 20, confidenceLevel: "low", attribution: "active_flow_unattributed",
+        postEventValidation: { state: "confirmed", markoutBps: 30 } },
+    });
+    expect(observed.liquidationForce.flowAttribution.unknownPct).toBe(0.8);
+    expect(observed.liquidationForce.flowAttribution.semantics).toBe("sampled_liquidation_to_flow_ratio_not_participant_shares");
+    expect(observed.behaviorAssessment).toMatchObject({ confidenceScore: 20, confidenceLevel: "low", attribution: "active_flow_unattributed" });
+  });
+
   beforeEach(() => {
     axios.get.mockReset();
     vi.stubEnv("VITE_API_BASE_URL", "");
@@ -695,6 +826,22 @@ describe("contract whale api", () => {
     });
   });
 
+  it.each([
+    ["missing zone", {}],
+    ["zeroed zone", { lowPrice: 0, highPrice: 0, label: "" }],
+  ])("keeps %s unavailable through wire normalization", async (_case, pressureZone) => {
+    axios.get.mockResolvedValueOnce({ data: {
+      symbol: "BTC",
+      tradeIdeas: [{ signalId: "contract-whale-row", pressureZone }],
+      liquidityBehaviors: [{ behavior: "absorption", lowPrice: 0, highPrice: 0, rangeLabel: "参考价不可用" }],
+      opportunityMap: [{ zoneType: "absorption_zone", lowPrice: 0, highPrice: 0, rangeLabel: "参考价不可用" }],
+    } });
+    const payload = await fetchContractWhaleIntelligenceTerminal({ symbol: "BTC" });
+    expect(payload.tradeIdeas[0].pressureZone).toEqual({ lowPrice: 0, highPrice: 0, label: "" });
+    expect(payload.liquidityBehaviors[0]).toMatchObject({ lowPrice: 0, highPrice: 0, rangeLabel: "参考价不可用" });
+    expect(payload.opportunityMap[0]).toMatchObject({ lowPrice: 0, highPrice: 0, rangeLabel: "参考价不可用" });
+  });
+
   it("fetches raw flow debug diagnostics for a symbol and preserves diagnosis fields", async () => {
     axios.get.mockResolvedValueOnce({
       data: {
@@ -995,6 +1142,9 @@ describe("contract whale api", () => {
             normalizedScore: 0.88,
             normalizedStrength: "EXTREME",
             impactLevel: "A",
+            impactGrade: "A",
+            impactGradeState: "confirmed",
+            impactGradeVersion: "cwm_impact_v3_1",
             signalLevel: "L3",
             signalLabel: "HIGH IMPACT EVENT",
             volume: 4_876,
@@ -1084,7 +1234,7 @@ describe("contract whale api", () => {
         zScore: 2.14,
         percentile: 93,
         normalizedScore: 0.88,
-        normalizedStrength: "EXTREME",
+        normalizedStrength: "HIGH",
         impactLevel: "A",
         signalLevel: "L3",
         signalLabel: "HIGH IMPACT EVENT",
@@ -1443,15 +1593,14 @@ describe("contract whale api", () => {
     axios.get.mockResolvedValueOnce({
       data: {
         flowRetentionDays: 14,
-        signalRetentionDays: 365,
-        signalProtectSeverityS: true,
-        signalProtectNetVolumeBtc: 500,
+        signalRetentionDays: 7,
+        impactBRetentionDays: 90,
+        signalProtectImpactAS: true,
         cleanupIntervalHours: 1,
         tables: {
           contractWhaleSignals: {
             rowCount: 99,
-            protectedSCount: 3,
-            protectedNetVolumeCount: 5,
+            protectedImpactASCount: 8,
           },
         },
       },
@@ -1465,15 +1614,14 @@ describe("contract whale api", () => {
     );
     expect(payload).toMatchObject({
       flowRetentionDays: 14,
-      signalRetentionDays: 365,
-      signalProtectSeverityS: true,
-      signalProtectNetVolumeBtc: 500,
+      signalRetentionDays: 7,
+      impactBRetentionDays: 90,
+      signalProtectImpactAS: true,
       cleanupIntervalHours: 1,
       tables: {
         contractWhaleSignals: {
           rowCount: 99,
-          protectedSCount: 3,
-          protectedNetVolumeCount: 5,
+          protectedImpactASCount: 8,
         },
       },
     });
@@ -1786,7 +1934,7 @@ describe("contract whale api", () => {
     expect(signal.liquidationEvidenceReason).toBe("price_volume_shape_only");
   });
 
-  it("derives impact mapping from legacy percentile and threshold metadata when normalized fields are absent", () => {
+  it("fails closed when legacy impact evidence is incomplete", () => {
     const signal = normalizeContractWhaleSignal({
       id: "legacy-impact-signal",
       symbol: "BTC",
@@ -1795,14 +1943,19 @@ describe("contract whale api", () => {
       dynamicMultiple: 9.4,
       dynamicThresholdLevel: "critical",
       percentileLevel: 99.9,
+      impactLevel: "S",
+      signalLevel: "S",
+      signalLabel: "SHOCK IMPACT EVENT",
+      normalizedStrength: "EXTREME",
     });
 
-    expect(signal.impactScore).toBe(9.4);
+    expect(signal.impactScore).toBeNull();
+    expect(signal.dynamicMultiple).toBe(9.4);
     expect(signal.percentile).toBe(99.9);
-    expect(signal.impactLevel).toBe("S");
-    expect(signal.signalLevel).toBe("S");
-    expect(signal.signalLabel).toBe("SHOCK IMPACT EVENT");
-    expect(signal.normalizedStrength).toBe("EXTREME");
+    expect(signal.impactLevel).toBe("UNRATED");
+    expect(signal.signalLevel).toBe("N/A");
+    expect(signal.signalLabel).toBe("BASELINE INSUFFICIENT");
+    expect(signal.normalizedStrength).toBe("PENDING");
   });
 
   it("preserves backend impact-level gate fields separately from severity", () => {
@@ -1816,6 +1969,8 @@ describe("contract whale api", () => {
       dynamicThresholdLevel: "normal",
       percentileLevel: 50,
       impactLevel: "B",
+      impactGradeState: "confirmed",
+      impactGradeVersion: "cwm_impact_v3_1",
       signalLevel: "L2",
       signalLabel: "MEDIUM IMPACT EVENT",
       normalizedStrength: "MEDIUM",

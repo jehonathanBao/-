@@ -1,0 +1,62 @@
+# Standalone opt-in worker. This file does not change existing services.
+# Run bacm-quota.sh --check before every start, including after host reboot.
+services:
+  bacm-anomaly:
+    profiles: [bacm]
+    build:
+      context: ..
+      dockerfile: services/alt-anomaly/Dockerfile
+    image: bacm-anomaly:local
+    init: true
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    cpus: "1.0"
+    pids_limit: 96
+    ulimits:
+      core: 0
+    restart: "on-failure:5"
+    stop_grace_period: 30s
+    expose: ["3011"]
+    environment:
+      BACM_BIND: "0.0.0.0:3011"
+      BACM_DATA_DIR: /data
+      BACM_REQUIRE_HARD_LIMITS: "true"
+      BACM_HOST_SPACE_PATH: /quota-host
+      # Check must be run by operator; app must not infer hard quota from this flag alone.
+      BACM_QUOTA_VERIFIED: "${BACM_QUOTA_VERIFIED:-false}"
+      BACM_ENABLED: "${BACM_ENABLED:-false}"
+      BACM_DISCORD_ENABLED: "${BACM_DISCORD_ENABLED:-false}"
+      BACM_DISCORD_WEBHOOK_URL: "${BACM_DISCORD_WEBHOOK_URL:-}"
+      DISCORD_MENTION_USER_ID: "${DISCORD_MENTION_USER_ID:-}"
+    volumes:
+      - type: bind
+        source: "${BACM_QUOTA_BASE:?Set the verified dedicated bacm-quota directory}/data/worker"
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${BACM_QUOTA_BASE:?Set the verified dedicated bacm-quota directory}"
+        target: /quota-host
+        read_only: true
+        bind:
+          create_host_path: false
+    # tmpfs is memory, accounted by the same 1536MiB cgroup; never host disk spill.
+    tmpfs: ["/tmp:size=16m,mode=1777,noexec,nosuid,nodev"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "16m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "/app/bacm-anomaly", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+networks:
+  default:
+    external: true
+    name: "${BACM_NETWORK:?Set the verified existing frontend network}"

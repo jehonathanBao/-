@@ -19,7 +19,7 @@ use btc_toxic_flow_monitor_rs::contract_whale_monitor::{
         normalize_okx_funding_rate_json, normalize_okx_liquidation_order_json,
         normalize_okx_open_interest_json, normalize_okx_swap_trade,
     },
-    outcome_calibration::evaluate_contract_whale_signal_outcome,
+    outcome_calibration::{evaluate_contract_whale_signal_outcome, CONTRACT_WHALE_OUTCOME_VERSION},
     scoring::score_contract_whale_signal_with_config,
     types::{
         ContractExchange, ContractFundingSnapshot, ContractLiquidationSide, ContractOiSnapshot,
@@ -225,6 +225,33 @@ fn oi_and_funding_normalizers_map_binance_and_okx_context() {
     assert_eq!(okx_oi.oi_notional_usd, Some(1_120_000_000.0));
     assert_eq!(binance_funding.funding_rate, 0.00018);
     assert_eq!(okx_funding.funding_rate, -0.00005);
+}
+
+#[test]
+fn aggregate_flow_preserves_group_order_and_trade_totals() {
+    let now = 1_700_000_015_000;
+    let trades = vec![
+        normalize_binance_agg_trade(now - 1_000, 70_000.0, 2_600.0, false).unwrap(),
+        normalize_bitfinex_trade(now - 1_000, 70_010.0, 430.0).unwrap(),
+        normalize_binance_agg_trade(now - 2_000, 69_990.0, 1_200.0, true).unwrap(),
+        normalize_binance_agg_trade(now - 1_000, 70_020.0, 500.0, true).unwrap(),
+    ];
+    let buckets = aggregate_1s_buckets(&trades);
+    assert_eq!(buckets.len(), 3);
+    assert_eq!(buckets[0].ts_bucket, now - 2_000);
+    assert_eq!(buckets[0].exchange, "binance");
+    assert_eq!(buckets[1].ts_bucket, now - 1_000);
+    assert_eq!(buckets[1].exchange, "binance");
+    assert_eq!(buckets[2].ts_bucket, now - 1_000);
+    assert_eq!(buckets[2].exchange, "bitfinex");
+    assert_eq!(buckets[1].trade_count, 2);
+    assert_eq!(buckets[1].buy_volume_btc, trades[0].qty_btc);
+    assert_eq!(buckets[1].sell_volume_btc, trades[3].qty_btc);
+    assert_eq!(buckets[1].buy_notional_usd, trades[0].notional_usd);
+    assert_eq!(buckets[1].sell_notional_usd, trades[3].notional_usd);
+    assert_eq!(buckets[1].vwap, Some((trades[0].notional_usd + trades[3].notional_usd) /
+                                    (trades[0].qty_btc + trades[3].qty_btc)));
+    assert!(aggregate_1s_buckets(&[]).is_empty());
 }
 
 #[test]
@@ -443,7 +470,10 @@ fn classification_v2_only_marks_main_force_dump_when_price_follows_and_flow_conf
     let signal = detect_contract_whale_signal(&stats).expect("signal");
 
     assert_eq!(signal.signal_type, ContractWhaleSignalType::AggressiveSell);
-    assert_eq!(signal.classification_v2.display_signal_type, "主力砸盘");
+    assert_eq!(
+        signal.classification_v2.display_signal_type,
+        "主动卖出推动候选"
+    );
     assert_eq!(
         signal.classification_v2.structure_interpretation,
         ContractWhaleStructureInterpretation::MainForceDumpDown
@@ -479,7 +509,10 @@ fn classification_v2_marks_main_force_lift_only_when_buy_flow_follows_price() {
     let signal = detect_contract_whale_signal(&stats).expect("signal");
 
     assert_eq!(signal.signal_type, ContractWhaleSignalType::AggressiveBuy);
-    assert_eq!(signal.classification_v2.display_signal_type, "主力拉盘");
+    assert_eq!(
+        signal.classification_v2.display_signal_type,
+        "主动买入推动候选"
+    );
     assert_eq!(
         signal.classification_v2.structure_interpretation,
         ContractWhaleStructureInterpretation::MainForcePushUp
@@ -556,14 +589,17 @@ fn classification_v2_marks_suppression_and_absorption_only_with_strong_low_effic
     let buy_signal = detect_contract_whale_signal(&buy_stats).expect("suppression signal");
     let sell_signal = detect_contract_whale_signal(&sell_stats).expect("absorption signal");
 
-    assert_eq!(buy_signal.classification_v2.display_signal_type, "上方压制");
+    assert_eq!(
+        buy_signal.classification_v2.display_signal_type,
+        "上方压制候选"
+    );
     assert_eq!(
         buy_signal.classification_v2.structure_interpretation,
         ContractWhaleStructureInterpretation::UpsideSuppression
     );
     assert_eq!(
         sell_signal.classification_v2.display_signal_type,
-        "下方吸收"
+        "下方承接候选"
     );
     assert_eq!(
         sell_signal.classification_v2.structure_interpretation,
@@ -699,7 +735,7 @@ fn oi_window_context_maps_buy_follow_through_to_new_long_build() {
     );
 
     assert_eq!(resolved.oi_context, ContractWhaleOiContextTag::NewLongBuild);
-    assert_eq!(resolved.oi_context_label, "新多开仓");
+    assert_eq!(resolved.oi_context_label, "偏多新增仓位候选");
     assert_eq!(resolved.oi_delta_pct, Some(0.42));
     assert_eq!(
         resolved.oi_reason.as_deref(),
@@ -828,7 +864,7 @@ fn oi_window_context_maps_sell_follow_through_to_new_short_build() {
         resolved.oi_context,
         ContractWhaleOiContextTag::NewShortBuild
     );
-    assert_eq!(resolved.oi_context_label, "新空开仓");
+    assert_eq!(resolved.oi_context_label, "偏空新增仓位候选");
     assert_eq!(
         resolved.oi_reason.as_deref(),
         Some("oi_increased_with_sell_pressure")
@@ -1093,7 +1129,7 @@ fn detector_marks_btc_high_signal_pushable_while_data_quality_controls_eligibili
 }
 
 #[test]
-fn detector_allows_primary_single_exchange_extreme_high_override() {
+fn detector_rejects_low_quality_primary_single_exchange_extreme_override() {
     let now = 1_700_000_060_000;
     let trades = vec![
         normalize_binance_agg_trade(now - 1_000, 63_000.0, 1_453.5, false).unwrap(),
@@ -1102,13 +1138,9 @@ fn detector_allows_primary_single_exchange_extreme_high_override() {
     let buckets = aggregate_1s_buckets(&trades);
     let stats =
         rolling_window_stats(&buckets, "BTC", 60, now, Some(0.22), None, 68).expect("60s stats");
-    let signal = detect_contract_whale_signal(&stats).expect("high override signal");
-
-    assert_eq!(signal.severity, ContractWhaleSeverity::High);
-    assert!(signal.data_quality <= 68);
-    assert!(!signal.discord_eligible);
-    assert_eq!(signal.discord_reason, "data_quality_display_only");
-    assert!(should_push_contract_whale_discord(&signal));
+    // Raw quality 68 cannot bypass the effective-quality requirement when
+    // another configured confirmation venue is absent.
+    assert!(detect_contract_whale_signal(&stats).is_none());
 }
 
 #[test]
@@ -1331,12 +1363,16 @@ fn detector_populates_market_impact_fields() {
     stats.percentile_level = Some(90.0);
     let signal = detect_contract_whale_signal(&stats).expect("medium signal");
 
-    assert_eq!(signal.impact_level.as_deref(), Some("A"));
-    assert_eq!(signal.signal_level.as_deref(), Some("L3"));
-    assert_eq!(signal.signal_label.as_deref(), Some("HIGH IMPACT EVENT"));
-    assert_eq!(signal.normalized_strength.as_deref(), Some("EXTREME"));
+    // Legacy detector output does not have an independently calculated
+    // z-score. It must fail closed instead of promoting a dynamic multiple
+    // to an A-grade impact event; v3 materialization supplies the real
+    // baseline-backed grade when enough evidence exists.
+    assert_eq!(signal.impact_level.as_deref(), Some("C"));
+    assert_eq!(signal.signal_level.as_deref(), Some("L1"));
+    assert_eq!(signal.signal_label.as_deref(), Some("LOW IMPACT EVENT"));
+    assert_eq!(signal.normalized_strength.as_deref(), Some("LOW"));
     assert_eq!(signal.impact_score, Some(4.2));
-    assert_eq!(signal.impact_z_score, Some(4.2));
+    assert_eq!(signal.impact_z_score, Some(0.0));
 }
 
 #[test]
@@ -1377,7 +1413,7 @@ fn detector_uses_percentile_level_to_suppress_active_market_noise() {
 }
 
 #[test]
-fn detector_keeps_low_score_5s_btc_high_display_only() {
+fn detector_keeps_low_score_5s_btc_medium_display_only() {
     let now = 1_700_000_005_000;
     let trades = vec![
         normalize_binance_agg_trade(now - 1_000, 70_000.0, 600.0, false).unwrap(),
@@ -1392,11 +1428,13 @@ fn detector_keeps_low_score_5s_btc_high_display_only() {
 
     assert_eq!(signal.window_sec, 5);
     assert_eq!(signal.signal_type, ContractWhaleSignalType::AggressiveBuy);
-    assert_eq!(signal.severity, ContractWhaleSeverity::High);
+    // OKX is disabled by default; its volume cannot promote the remaining
+    // Binance flow into the High tier.
+    assert_eq!(signal.severity, ContractWhaleSeverity::Medium);
     assert!(signal.score < 70);
     assert!(!signal.discord_eligible);
-    assert!(should_push_contract_whale_discord(&signal));
-    assert_eq!(signal.discord_reason, "high_without_discord_confirmation");
+    assert!(!should_push_contract_whale_discord(&signal));
+    assert_eq!(signal.discord_reason, "medium_observe_only");
 }
 
 #[test]
@@ -1411,7 +1449,12 @@ fn discord_push_requires_symbol_min_total_volume_thresholds() {
     let mut stats =
         rolling_window_stats(&buckets, "BTC", 5, now, Some(0.12), Some(5.2), 86).expect("5s stats");
     stats.percentile_level = Some(99.0);
-    let signal = detect_contract_whale_signal(&stats).expect("high signal");
+    let mut signal = detect_contract_whale_signal(&stats).expect("display signal");
+    // Isolate the volume boundary using a signal that meets the independent
+    // source severity, score and quality floors.
+    signal.severity = ContractWhaleSeverity::High;
+    signal.score = 85;
+    signal.data_quality = 85;
 
     let mut btc_below_gate = signal.clone();
     btc_below_gate.symbol = "BTC".to_string();
@@ -1793,7 +1836,7 @@ fn detector_marks_liquidation_suspected_and_reduces_master_confidence() {
     assert_eq!(signal.liquidation_long_btc, 1_200.0);
     assert_eq!(
         signal.liquidation_force.primary_driver,
-        "liquidation_cascade"
+        "liquidation_cascade_candidate"
     );
     assert_eq!(
         signal.liquidation_force.active_zone,
@@ -1807,7 +1850,14 @@ fn detector_marks_liquidation_suspected_and_reduces_master_confidence() {
     assert!(signal.market_driver.derivatives_pressure_pct > signal.market_driver.whale_intent_pct);
     assert!(signal.market_driver.interpretation.contains("强制流"));
     assert!(signal.liquidation_force.long_liquidation_pressure >= 60);
-    assert!(signal.liquidation_force.flow_attribution.liquidation_pct > 0.40);
+    let attribution = &signal.liquidation_force.flow_attribution;
+    assert_eq!(
+        attribution.liquidation_pct, 0.35,
+        "preserve the observed sampled ratio without shape inflation"
+    );
+    assert_eq!(attribution.whale_pct, 0.0);
+    assert_eq!(attribution.retail_pct, 0.0);
+    assert_eq!(attribution.unknown_pct, 0.65);
     assert_eq!(signal.oi_bias.as_deref(), Some("falling"));
     assert_eq!(signal.funding_bias.as_deref(), Some("long"));
     assert!(signal.score < 90);
@@ -1883,7 +1933,8 @@ fn discord_preview_exposes_only_final_alert_fields() {
     assert!(!text.contains("rawPayload"));
     assert!(!text.contains("webhook"));
     assert!(!text.contains("token"));
-    assert!(!text.contains("evidence"));
+    // A version label may contain "evidence"; raw evidence fields must not leak.
+    assert!(preview.get("evidence").is_none());
     assert!(!text.contains("markout"));
 }
 
@@ -1997,7 +2048,7 @@ fn outcome_calibration_measures_direction_free_volatility_for_unknown_direction(
         outcome.liquidity_recovery_reason.as_deref(),
         Some("historical_l2_unavailable")
     );
-    assert_eq!(outcome.outcome_version, "v2_volatility_shadow");
+    assert_eq!(outcome.outcome_version, CONTRACT_WHALE_OUTCOME_VERSION);
 }
 
 #[test]
@@ -2037,6 +2088,32 @@ fn outcome_calibration_keeps_directional_reversal_secondary_to_volatility() {
             .abs()
             < 1e-6
     );
+}
+
+#[test]
+fn outcome_calibration_uses_strategy_side_for_downside_absorption() {
+    let now = 1_700_000_000_000;
+    let mut signal = outcome_test_signal(now, ContractWhaleActiveFlowDirection::SellDominant);
+    signal.classification_v2.structure_interpretation =
+        ContractWhaleStructureInterpretation::DownsideAbsorption;
+
+    let markout_trades = vec![
+        normalize_binance_agg_trade(now, 100.0, 1.0, false).expect("entry price"),
+        normalize_binance_agg_trade(now + 30_000, 106.0, 1.0, false).expect("30s price"),
+        normalize_binance_agg_trade(now + 120_000, 104.0, 1.0, false).expect("2m price"),
+        normalize_binance_agg_trade(now + 300_000, 105.0, 1.0, false).expect("5m price"),
+    ];
+    let outcome = evaluate_contract_whale_signal_outcome(
+        &signal,
+        &aggregate_1s_buckets(&markout_trades),
+        now + 300_000,
+    )
+    .expect("absorption outcome");
+
+    assert!(outcome.markout_30s_bps.expect("30s markout") > 0.0);
+    assert!(outcome.markout_5m_bps.expect("5m markout") > 0.0);
+    assert_eq!(outcome.follow_through_5m, Some(true));
+    assert_eq!(outcome.setup_outcome.as_deref(), Some("continuation"));
 }
 
 #[test]

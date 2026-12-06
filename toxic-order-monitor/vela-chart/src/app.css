@@ -1,0 +1,32 @@
+html, body {
+  margin: 0;
+  height: 100%;
+  background: #131722;
+  color: #d1d4dc;
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  overflow: hidden;
+}
+#app { position: relative; }
+
+/* 用户要求移除的顶栏按钮：预警 / 数据窗口 / 对象树 / 下载截图 */
+.vela-widget-alerts,
+.vela-widget-panel-dataWindow,
+.vela-widget-panel-objects,
+.vela-widget-screenshot {
+  display: none !important;
+}
+#mode-badge {
+  position: fixed; left: 12px; bottom: 84px; z-index: 50;
+  font-size: 11px; padding: 4px 10px; border-radius: 999px;
+  background: rgba(41, 98, 255, 0.16); color: #8fb0ff;
+  border: 1px solid rgba(41, 98, 255, 0.4);
+  pointer-events: none; user-select: none;
+}
+/* 移动端徽标会浮在自选表上，隐藏（顶栏已有 DEMO 标识） */
+@media (max-width: 860px) {
+  #mode-badge { display: none; }
+}
+
+/* 用户要求：指标弹窗里不显示删除按钮（怕误触删指标） */
+/* 恢复方法：删掉下面这行 */
+.vela-ip-trash { display: none !important; }

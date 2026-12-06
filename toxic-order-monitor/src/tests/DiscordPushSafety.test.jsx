@@ -112,8 +112,9 @@ describe("Discord push safety", () => {
     expect(useSignalsStore.getState().rawInboxSignals.find((signal) => signal.id === "sig_001").status).toBe(
       "unhandled",
     );
-    expect(await screen.findByRole("status")).toHaveTextContent("候选预览已通过");
-    expect(await screen.findByRole("status")).toHaveTextContent("未发送 Webhook");
+    const status = await screen.findByText(/Discord 候选预览已通过/, { selector: '[role="status"]' });
+    expect(status).toHaveTextContent("候选预览已通过");
+    expect(status).toHaveTextContent("未发送 Webhook");
   });
 
   it("explains Discord 403 test failures without leaking webhook details", async () => {
@@ -125,7 +126,7 @@ describe("Discord push safety", () => {
 
     await user.click(screen.getByRole("button", { name: /预览 Discord 候选/ }));
 
-    const status = await screen.findByRole("status");
+    const status = await screen.findByText(/Discord Webhook 被拒绝/, { selector: '[role="status"]' });
     expect(status).toHaveTextContent("Discord Webhook 被拒绝(403)");
     expect(status).toHaveTextContent("后端 .env");
     expect(status).not.toHaveTextContent("discord.com/api/webhooks");
@@ -192,7 +193,7 @@ describe("Discord push safety", () => {
 
     await user.click(await screen.findByRole("button", { name: /推送 sig_001 到 Discord/ }));
 
-    expect(await screen.findByRole("status")).toHaveTextContent("Discord 未配置，推送未发送。");
+    expect(await screen.findByText("Discord 未配置，推送未发送。", { selector: '[role="status"]' })).toBeInTheDocument();
     expect(useSignalsStore.getState().pushStatus.sig_001).toMatchObject({
       status: "failed",
       reason: "DISCORD_NOT_CONFIGURED",

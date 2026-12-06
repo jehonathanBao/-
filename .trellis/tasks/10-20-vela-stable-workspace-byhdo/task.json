@@ -1,0 +1,11 @@
+{
+  "title": "Unify K-line workspace during refresh",
+  "slug": "vela-stable-workspace",
+  "status": "completed",
+  "assignee": "byhdo",
+  "type": "frontend",
+  "created_at": "2026-10-19T16:03:48Z",
+  "branch": null,
+  "parent": null,
+  "subtasks": []
+}

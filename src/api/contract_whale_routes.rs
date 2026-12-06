@@ -364,6 +364,7 @@ struct ContractWhaleWarmupState {
 }
 
 pub struct ContractWhaleResponseRuntime<'a> {
+    pub flow_buckets: &'a [ContractFlowBucket],
     pub venue_health: Option<&'a VenueHealthMap>,
     pub baselines: &'a BTreeMap<u64, ContractWhaleQualityBaseline>,
     pub liquidations: &'a BTreeMap<u64, ContractWhaleLiquidationContext>,
@@ -432,6 +433,7 @@ fn build_contract_whale_summary_value(
         symbol_enabled,
         config.dry_run,
         ContractWhaleResponseRuntime {
+            flow_buckets: &[],
             venue_health: Some(&venue_health),
             baselines: &baselines,
             liquidations: &liquidations,
@@ -494,7 +496,10 @@ pub async fn contract_whale_latest_route(
         .await
         .map_err(contract_whale_projection_unavailable_api_error)?;
     contract_whale_projection_value(outcome, false)
-        .map(Json)
+        .map(|mut value| {
+            crate::api::contract_event_routes::sanitize_forecasts_for_wire(&mut value, &["items"]);
+            Json(value)
+        })
         .map_err(contract_whale_projection_unavailable_api_error)
 }
 
@@ -635,16 +640,18 @@ fn contract_whale_projection_unavailable_api_error(
 pub async fn contract_whale_outcome_summary_route(State(state): State<AppState>) -> ApiJsonResult {
     let Some(store) = state.contract_whale_store() else {
         return Ok(Json(serde_json::json!({
+            "scope": "global",
             "items": [],
             "dataState": "degraded",
             "degraded": true,
             "errorCode": "contract_outcome_store_unavailable",
             "servedAt": now_ms(),
-            "shadowOnly": true,
+            "shadowOnly": contract_whale_runtime_config().impact_grade_v3.shadow_mode,
         })));
     };
     match store.contract_whale_outcome_summary(CONTRACT_WHALE_OUTCOME_VERSION) {
         Ok(items) => Ok(Json(serde_json::json!({
+            "scope": "global",
             "items": items,
             "dataState": "fresh",
             "degraded": false,
@@ -660,15 +667,453 @@ pub async fn contract_whale_outcome_summary_route(State(state): State<AppState>)
                 CWM_LOG_PREFIX
             );
             Ok(Json(serde_json::json!({
+                "scope": "global",
                 "items": [],
                 "dataState": "degraded",
                 "degraded": true,
                 "errorCode": "contract_outcome_summary_query_failed",
                 "servedAt": now_ms(),
-                "shadowOnly": true,
+                "shadowOnly": contract_whale_runtime_config().impact_grade_v3.shadow_mode,
             })))
         }
     }
+}
+
+/// V3 audit and V4.1 rating health snapshot. This endpoint is intentionally read-only and
+/// cheap enough for a one-minute poll from the dashboard/alert worker.
+/// Does not query storage or infer market-data or delivery health.
+pub async fn contract_whale_producer_liveness_route(State(state):State<AppState>)
+    -> (HeaderMap,Json<crate::contract_whale_monitor::producer_liveness::ProducerLiveness>) {
+    let mut headers=HeaderMap::new();
+    headers.insert(header::CACHE_CONTROL,axum::http::HeaderValue::from_static("no-store"));
+    (headers,Json(state.contract_whale_producer_liveness()))
+}
+
+pub async fn contract_whale_rating_health_route(State(state): State<AppState>) -> ApiJsonResult {
+    let Some(store) = state.contract_whale_store() else {
+        return Ok(Json(
+            serde_json::json!({"scope":"global","dataState":"degraded","errorCode":"contract_rating_store_unavailable"}),
+        ));
+    };
+    let now = now_ms();
+    let since = now.saturating_sub(5 * 60 * 1_000);
+    let snapshot = store.with_connection(|conn| {
+        let assessment_count: i64 = conn.query_row(
+            "SELECT COUNT(DISTINCT g.episode_id)
+               FROM contract_event_impact_grades g
+               JOIN contract_event_impact_aliases a
+                 ON a.episode_id = g.episode_id AND a.grade_version = g.grade_version
+               JOIN contract_whale_signals_history h ON h.signal_id = a.alias_id
+              WHERE h.ts >= ?1",
+            [since], |row| row.get(0))?;
+        let confirmed_count: i64 = conn.query_row(
+            "SELECT COUNT(DISTINCT g.episode_id)
+               FROM contract_event_impact_grades g
+               JOIN contract_event_impact_aliases a
+                 ON a.episode_id = g.episode_id AND a.grade_version = g.grade_version
+               JOIN contract_whale_signals_history h ON h.signal_id = a.alias_id
+              WHERE h.ts >= ?1 AND g.state = 'confirmed'",
+            [since], |row| row.get(0))?;
+        let unavailable: i64 = conn.query_row(
+            "SELECT COUNT(DISTINCT g.episode_id)
+               FROM contract_event_impact_grades g
+               JOIN contract_event_impact_aliases a
+                 ON a.episode_id = g.episode_id AND a.grade_version = g.grade_version
+               JOIN contract_whale_signals_history h ON h.signal_id = a.alias_id
+              WHERE h.ts >= ?1 AND g.state <> 'confirmed'",
+            [since], |row| row.get(0))?;
+        let mut latencies = Vec::new();
+        // `created_at_ms` is the durable row age, not compute latency.  The
+        // materializer stamps `updated_at_ms` at commit, so this delta is a
+        // safe lower-bound latency metric until collector start timestamps are
+        // available (and avoids false multi-day alerts after a restart).
+        let mut stmt = conn.prepare(
+            "SELECT MAX(MAX(0, g.assessed_at_ms - h.ts))
+               FROM contract_event_impact_grades g
+               JOIN contract_event_impact_aliases a
+                 ON a.episode_id = g.episode_id AND a.grade_version = g.grade_version
+               JOIN contract_whale_signals_history h ON h.signal_id = a.alias_id
+              WHERE h.ts >= ?1 AND g.state = 'confirmed'
+              GROUP BY g.episode_id")?;
+        for value in stmt.query_map([since], |row| row.get::<_, i64>(0))? { latencies.push(value?); }
+        latencies.sort_unstable();
+        let percentile = |p: f64| -> i64 {
+            if latencies.is_empty() { return 0; }
+            let idx = ((latencies.len() - 1) as f64 * p).round() as usize;
+            latencies[idx]
+        };
+        let orphan_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM contract_whale_signals_history h
+              WHERE h.ts >= ?1 AND NOT EXISTS (
+                SELECT 1 FROM contract_event_impact_aliases a
+                 WHERE a.alias_id = h.signal_id OR a.source_event_id = h.signal_id)",
+            [since], |row| row.get(0))?;
+        let mut distribution = serde_json::Map::new();
+        let mut stmt = conn.prepare(
+            "SELECT g.grade, COUNT(DISTINCT g.episode_id)
+               FROM contract_event_impact_grades g
+               JOIN contract_event_impact_aliases a
+                 ON a.episode_id = g.episode_id AND a.grade_version = g.grade_version
+               JOIN contract_whale_signals_history h ON h.signal_id = a.alias_id
+              WHERE h.ts >= ?1 AND g.state = 'confirmed'
+              GROUP BY g.grade")?;
+        for row in stmt.query_map([since], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))? {
+            let (grade, count) = row?;
+            distribution.insert(grade, serde_json::json!(count));
+        }
+        let mut state_distribution = serde_json::Map::new();
+        let mut stmt = conn.prepare(
+            "SELECT state, COUNT(DISTINCT episode_id)
+               FROM contract_event_impact_grades
+              WHERE assessed_at_ms >= ?1
+              GROUP BY state")?;
+        for row in stmt.query_map([since], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))? {
+            let (state, count) = row?;
+            state_distribution.insert(state, serde_json::json!(count));
+        }
+        let mut baseline_samples = serde_json::Map::new();
+        let mut stmt = conn.prepare(
+            "SELECT symbol || ':' || window_sec, sample_count FROM contract_event_impact_baselines")?;
+        for row in stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))? {
+            let (key, count) = row?;
+            baseline_samples.insert(key, serde_json::json!(count));
+        }
+        let mut baseline_progress = serde_json::Map::new();
+        let mut stmt = conn.prepare(
+            "SELECT symbol || ':' || window_sec, sample_count, required_samples, ready
+               FROM contract_event_impact_baseline_progress")?;
+        for row in stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })? {
+            let (key, count, required, ready) = row?;
+            baseline_progress.insert(key, serde_json::json!({
+                "sampleCount": count,
+                "requiredSamples": required,
+                "progress": if required > 0 { (count as f64 / required as f64).min(1.0) } else { 0.0 },
+                "ready": ready != 0,
+            }));
+        }
+        let recent_signals: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM contract_whale_signals_history WHERE ts >= ?1", [since], |row| row.get(0))?;
+        let liquidation_missing: i64 = conn.query_row(
+            "SELECT COUNT(DISTINCT g.episode_id)
+               FROM contract_event_impact_grades g
+               JOIN contract_event_impact_aliases a
+                 ON a.episode_id = g.episode_id AND a.grade_version = g.grade_version
+               JOIN contract_whale_signals_history h ON h.signal_id = a.alias_id
+              WHERE h.ts >= ?1 AND json_extract(g.evidence_json, '$.liveLiquidationBtc') IS NULL",
+            [since], |row| row.get(0))?;
+        let turnover_missing: i64 = conn.query_row(
+            "SELECT COUNT(DISTINCT g.episode_id)
+               FROM contract_event_impact_grades g
+               JOIN contract_event_impact_aliases a
+                 ON a.episode_id = g.episode_id AND a.grade_version = g.grade_version
+               JOIN contract_whale_signals_history h ON h.signal_id = a.alias_id
+              WHERE h.ts >= ?1 AND json_extract(g.evidence_json, '$.uniqueTurnoverBtc') IS NULL",
+            [since], |row| row.get(0))?;
+        // V4.1 is the Binance-only empirical multi-horizon layer. Keep its
+        // readiness visible beside the legacy V3 health numbers so operators
+        // can tell "a row exists" from "the selected horizon is mature".
+        let v4_version = crate::contract_whale_monitor::impact_forecast::CONTRACT_WHALE_IMPACT_FORECAST_VERSION;
+        let v4_forecast_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM contract_whale_impact_forecasts WHERE forecast_version = ?1",
+            [v4_version], |row| row.get(0))?;
+        let v4_outcome_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM contract_whale_behavior_horizon_outcomes WHERE outcome_version = ?1",
+            [v4_version], |row| row.get(0))?;
+        let v4_stable_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM contract_whale_impact_forecasts
+              WHERE forecast_version = ?1 AND maturity_state = 'stable' AND impact_grade <> 'U'",
+            [v4_version], |row| row.get(0))?;
+        let v4_warming_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM contract_whale_impact_forecasts
+              WHERE forecast_version = ?1 AND maturity_state IN ('warming_up', 'provisional')",
+            [v4_version], |row| row.get(0))?;
+        let v4_max_effective_samples: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(effective_sample_count), 0)
+               FROM contract_whale_impact_forecasts WHERE forecast_version = ?1",
+            [v4_version], |row| row.get(0))?;
+        let v4_latest_computed_at: Option<i64> = conn.query_row(
+            "SELECT MAX(computed_at_ms) FROM contract_whale_impact_forecasts WHERE forecast_version = ?1",
+            [v4_version], |row| row.get(0))?;
+        let v4_source_policy_violations: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM contract_whale_impact_forecasts
+              WHERE forecast_version = ?1
+                AND COALESCE(json_extract(payload_json, '$.sourcePolicy'), '') <> 'binance_only'",
+            [v4_version], |row| row.get(0))?;
+        let mut v4_grade_distribution = serde_json::Map::new();
+        let mut stmt = conn.prepare(
+            "SELECT impact_grade, COUNT(*) FROM contract_whale_impact_forecasts
+              WHERE forecast_version = ?1 GROUP BY impact_grade",
+        )?;
+        for row in stmt.query_map([v4_version], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })? {
+            let (grade, count) = row?;
+            v4_grade_distribution.insert(grade, serde_json::json!(count));
+        }
+        let mut v4_maturity_distribution = serde_json::Map::new();
+        let mut stmt = conn.prepare(
+            "SELECT maturity_state, COUNT(*) FROM contract_whale_impact_forecasts
+              WHERE forecast_version = ?1 GROUP BY maturity_state",
+        )?;
+        for row in stmt.query_map([v4_version], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })? {
+            let (state, count) = row?;
+            v4_maturity_distribution.insert(state, serde_json::json!(count));
+        }
+        let (v4_reference_complete, v4_reference_total): (i64, i64) = conn.query_row(
+            "SELECT COALESCE(SUM(CASE WHEN reference_price_available = 1 THEN 1 ELSE 0 END), 0), COUNT(*)
+               FROM (SELECT json_extract(payload_json, '$.referencePriceAvailable') AS reference_price_available
+                       FROM contract_whale_behavior_horizon_outcomes WHERE outcome_version = ?1)",
+            [v4_version],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let v4_checkpoint = conn
+            .query_row(
+                "SELECT job_key, status, last_event_ts, last_event_id, processed_count,
+                         forecast_count, outcome_count, skipped_count, degraded_count,
+                         failed_count, last_error, updated_at_ms
+                    FROM contract_whale_v4_backfill_checkpoint
+                   WHERE job_key = 'cwm_v4_1_walk_forward'",
+                [],
+                |row| {
+                    Ok(serde_json::json!({
+                        "jobKey": row.get::<_, String>(0)?,
+                        "status": row.get::<_, String>(1)?,
+                        "lastEventTs": row.get::<_, Option<i64>>(2)?,
+                        "lastEventId": row.get::<_, Option<String>>(3)?,
+                        "processed": row.get::<_, i64>(4)?,
+                        "forecasts": row.get::<_, i64>(5)?,
+                        "outcomes": row.get::<_, i64>(6)?,
+                        "skipped": row.get::<_, i64>(7)?,
+                        "degraded": row.get::<_, i64>(8)?,
+                        "failed": row.get::<_, i64>(9)?,
+                        "lastError": row.get::<_, Option<String>>(10)?,
+                        "updatedAtMs": row.get::<_, i64>(11)?,
+                    }))
+                },
+            )
+            .ok();
+        let v42_version = crate::contract_whale_monitor::impact_v4_2::CONTRACT_WHALE_IMPACT_FORECAST_V4_2_VERSION;
+        let v42_forecast_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM contract_whale_impact_forecasts WHERE forecast_version = ?1",
+            [v42_version], |row| row.get(0))?;
+        let v42_outcome_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM contract_whale_behavior_horizon_outcomes WHERE outcome_version = ?1",
+            [v42_version], |row| row.get(0))?;
+        let v42_max_effective_samples: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(effective_sample_count), 0) FROM contract_whale_impact_forecasts WHERE forecast_version = ?1",
+            [v42_version], |row| row.get(0))?;
+        let v42_latest_computed_at: Option<i64> = conn.query_row(
+            "SELECT MAX(computed_at_ms) FROM contract_whale_impact_forecasts WHERE forecast_version = ?1",
+            [v42_version], |row| row.get(0))?;
+        let mut v42_grade_distribution = serde_json::Map::new();
+        let mut stmt = conn.prepare("SELECT impact_grade, COUNT(*) FROM contract_whale_impact_forecasts WHERE forecast_version = ?1 GROUP BY impact_grade")?;
+        for row in stmt.query_map([v42_version], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))? {
+            let (grade, count) = row?;
+            v42_grade_distribution.insert(grade, serde_json::json!(count));
+        }
+        let mut v42_maturity_distribution = serde_json::Map::new();
+        let mut stmt = conn.prepare("SELECT maturity_state, COUNT(*) FROM contract_whale_impact_forecasts WHERE forecast_version = ?1 GROUP BY maturity_state")?;
+        for row in stmt.query_map([v42_version], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))? {
+            let (level, count) = row?;
+            v42_maturity_distribution.insert(level, serde_json::json!(count));
+        }
+        let gate_health = crate::contract_whale_monitor::impact_v4_2_gate::health(
+            &store,
+            &contract_whale_runtime_config().impact_v4_2,
+        )?;
+        let v42_ready = gate_health.enabled
+            && gate_health.armed
+            && !gate_health.force_closed
+            && gate_health.external_alerts_enabled
+            && gate_health.cohorts.iter().any(|cohort| cohort.state == "OPEN");
+        let v42_gate_reason = if v42_ready {
+            "auto_gate_open".to_string()
+        } else if gate_health.cohorts.is_empty() {
+            "awaiting_calibration_samples".to_string()
+        } else {
+            gate_health
+                .cohorts
+                .iter()
+                .find(|cohort| cohort.state != "OPEN")
+                .map(|cohort| cohort.reason.clone())
+                .unwrap_or_else(|| "awaiting_calibration_samples".to_string())
+        };
+        Ok(serde_json::json!({
+            "windowSec": 300,
+            "gradeCount": confirmed_count,
+            "assessmentCount": assessment_count,
+            "missingCount": unavailable,
+            "missingRate": if assessment_count > 0 { unavailable as f64 / assessment_count as f64 } else { 0.0 },
+            "latencyP50Ms": percentile(0.50),
+            "latencyP95Ms": percentile(0.95),
+            "gradeDistribution": distribution,
+            "stateDistribution": state_distribution,
+            "baselineSamples": baseline_samples,
+            "baselineProgress": baseline_progress,
+            "recentSignalCount": recent_signals,
+            "evidenceCoverage": {
+                "liquidationMissingRate": if assessment_count > 0 { liquidation_missing as f64 / assessment_count as f64 } else { 0.0 },
+                "turnoverMissingRate": if assessment_count > 0 { turnover_missing as f64 / assessment_count as f64 } else { 0.0 }
+            },
+            "v4_1": {
+                "forecastVersion": v4_version,
+                "sourcePolicy": "binance_only",
+                "forecastCount": v4_forecast_count,
+                "outcomeCount": v4_outcome_count,
+                "stableForecastCount": v4_stable_count,
+                "warmingUpForecastCount": v4_warming_count,
+                "maxEffectiveSampleCount": v4_max_effective_samples,
+                "latestComputedAtMs": v4_latest_computed_at,
+                "sourcePolicyViolationCount": v4_source_policy_violations,
+                "gradeDistribution": v4_grade_distribution,
+                "maturityDistribution": v4_maturity_distribution,
+                "referencePriceCoverage": if v4_reference_total > 0 { v4_reference_complete as f64 / v4_reference_total as f64 } else { 0.0 },
+                "backfillCheckpoint": v4_checkpoint,
+                "shadowMode": contract_whale_runtime_config().impact_v4_1.shadow_mode,
+                "directionalAlertsEnabled": contract_whale_runtime_config().impact_v4_1.directional_alerts_enabled,
+                "readyForProduction": false,
+                "gateReason": "walk_forward_validation_pending"
+            },
+            "v4_2": {
+                "forecastVersion": v42_version,
+                "sourcePolicy": "binance_only",
+                "forecastCount": v42_forecast_count,
+                "outcomeCount": v42_outcome_count,
+                "maxEffectiveSampleCount": v42_max_effective_samples,
+                "latestComputedAtMs": v42_latest_computed_at,
+                "gradeDistribution": v42_grade_distribution,
+                "maturityDistribution": v42_maturity_distribution,
+                "maturityThresholds": {"M1": 10, "M2": 30, "M3": 100, "M4": 300},
+                "shadowMode": contract_whale_runtime_config().impact_v4_2.shadow_mode,
+                "dashboardEarlyWarningEnabled": contract_whale_runtime_config().impact_v4_2.dashboard_early_warning_enabled,
+                "externalDirectionalAlertsEnabled": contract_whale_runtime_config().impact_v4_2.external_directional_alerts_enabled,
+                "readyForProduction": v42_ready,
+                "gateReason": v42_gate_reason
+            },
+            "v4_2_auto_gate": gate_health,
+            "projectionOrphanCount": orphan_count,
+            "alerts": {
+                "missingRateExceeded": assessment_count > 0 && unavailable as f64 / assessment_count as f64 > 0.005,
+                "latencyExceeded": percentile(0.95) > 3_000,
+                "projectionOrphans": orphan_count > 0
+                ,"noRecentGrades": recent_signals > 0 && confirmed_count == 0
+            }
+        }))
+    }).map_err(crate::api::contract_event_routes::internal_error)?;
+    // This endpoint is a read-only health snapshot. Repairs belong to the
+    // bounded maintenance worker; mutating grades during a dashboard poll
+    // would refresh assessed_at_ms and make recent-rating metrics lie.
+    Ok(Json(serde_json::json!({
+        "scope":"global",
+        "dataState":"fresh", "degraded":false, "servedAt":now,
+        "collectorStatus": crate::contract_whale_monitor::collector_binance::collector_status(),
+        "liquidationCollector": crate::contract_whale_monitor::collector_binance::collector_health(),
+        "snapshot":snapshot
+    })))
+}
+
+/// Persisted V4.2 gate state for the operator panel. This is intentionally
+/// read-only; sample promotion is automatic. Arming/force-closing are only
+/// emergency environment/config switches and are not part of normal opening.
+pub async fn contract_whale_v42_gate_route(State(state): State<AppState>) -> ApiJsonResult {
+    let Some(store) = state.contract_whale_store() else {
+        return Ok(Json(serde_json::json!({
+            "scope": "global",
+            "dataState": "degraded",
+            "errorCode": "contract_rating_store_unavailable",
+        })));
+    };
+    let config = contract_whale_runtime_config().impact_v4_2;
+    match crate::contract_whale_monitor::impact_v4_2_gate::health(&store, &config) {
+        Ok(value) => Ok(Json(serde_json::json!({
+            "scope": "global",
+            "dataState": "fresh",
+            "degraded": false,
+            "servedAt": now_ms(),
+            "gate": value,
+        }))),
+        Err(error) => Ok(Json(serde_json::json!({
+            "scope": "global",
+            "dataState": "degraded",
+            "degraded": true,
+            "errorCode": "v42_gate_health_query_failed",
+            "message": error.to_string(),
+        }))),
+    }
+}
+
+/// Episode-level calibration report used during the seven-day shadow period.
+/// The query deduplicates by episode_id (falling back to signal_id for legacy
+/// rows) and returns monotonicity-ready aggregates with Wilson intervals.
+pub async fn contract_whale_v3_calibration_route(State(state): State<AppState>) -> ApiJsonResult {
+    let Some(store) = state.contract_whale_store() else {
+        return Ok(Json(
+            serde_json::json!({"scope":"global","dataState":"degraded","errorCode":"contract_rating_store_unavailable"}),
+        ));
+    };
+    let rows = store.with_connection(|conn| {
+        let mut stmt = conn.prepare(
+            "WITH episode_rows AS (
+                    SELECT *, ROW_NUMBER() OVER (
+                        PARTITION BY COALESCE(episode_id, signal_id)
+                        ORDER BY evaluated_at DESC, signal_ts DESC, signal_id DESC
+                    ) AS episode_rank
+               FROM contract_whale_signal_outcomes
+              WHERE outcome_version = ?1
+            )
+            SELECT COALESCE(impact_level, 'UNRATED'),
+                   COUNT(*),
+                   AVG(follow_through_30s), AVG(follow_through_2m), AVG(follow_through_5m),
+                   AVG(markout_5m_bps), AVG(mfe_5m_bps), AVG(mae_5m_bps)
+              FROM episode_rows
+             WHERE episode_rank = 1
+             GROUP BY COALESCE(impact_level, 'UNRATED')
+             ORDER BY CASE impact_level WHEN 'S' THEN 4 WHEN 'A' THEN 3 WHEN 'B' THEN 2 WHEN 'C' THEN 1 ELSE 0 END DESC")?;
+        let mut out = Vec::new();
+        for row in stmt.query_map([CONTRACT_WHALE_OUTCOME_VERSION], |row| {
+            let level: String = row.get(0)?;
+            let n: i64 = row.get(1)?;
+            let rate: Option<f64> = row.get(3)?;
+            let rate = rate.unwrap_or(0.0).clamp(0.0, 1.0);
+            let n_f = n.max(0) as f64;
+            let z = 1.96;
+            let denom = 1.0 + z * z / n_f.max(1.0);
+            let centre = (rate + z * z / (2.0 * n_f.max(1.0))) / denom;
+            let half = if n_f > 0.0 { z * ((rate * (1.0 - rate) / n_f + z * z / (4.0 * n_f * n_f)).sqrt()) / denom } else { 1.0 };
+            Ok(serde_json::json!({
+                "grade": level,
+                "episodeCount": n,
+                "followThrough30s": row.get::<_, Option<f64>>(2)?,
+                "followThrough2m": rate,
+                "followThrough5m": row.get::<_, Option<f64>>(4)?,
+                "avgMarkout5mBps": row.get::<_, Option<f64>>(5)?,
+                "avgMfe5mBps": row.get::<_, Option<f64>>(6)?,
+                "avgMae5mBps": row.get::<_, Option<f64>>(7)?,
+                "followThrough2mCi95": [ (centre - half).max(0.0), (centre + half).min(1.0) ]
+            }))
+        })? { out.push(row?); }
+        Ok(out)
+    }).map_err(crate::api::contract_event_routes::internal_error)?;
+    Ok(Json(serde_json::json!({
+        "scope":"global",
+        "dataState":"fresh", "degraded":false,
+        "shadowOnly": contract_whale_runtime_config().impact_grade_v3.shadow_mode,
+        "calibrationMode":"observational",
+        "walkForward":false,
+        "walkForwardValidated":false,
+        "minimumEpisodes":{"C":200,"B":200,"A":50,"S":20},
+        "shadowStartedAt": serde_json::Value::Null,
+        "items": rows
+    })))
 }
 
 pub async fn contract_whale_trading_decisions_route(
@@ -749,6 +1194,7 @@ pub async fn contract_whale_trading_decisions_route(
                     config.enabled,
                     config.dry_run,
                     ContractWhaleResponseRuntime {
+                        flow_buckets: &[],
                         venue_health: Some(&venue_health),
                         baselines: &BTreeMap::new(),
                         liquidations: &BTreeMap::new(),
@@ -899,6 +1345,7 @@ pub async fn contract_whale_intelligence_terminal_route(
                     config.enabled,
                     config.dry_run,
                     ContractWhaleResponseRuntime {
+                        flow_buckets: &[],
                         venue_health: Some(&venue_health),
                         baselines: &BTreeMap::new(),
                         liquidations: &BTreeMap::new(),
@@ -972,6 +1419,7 @@ pub async fn contract_whale_intelligence_terminal_route(
     )))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_contract_whale_terminal_live_or_persisted_response(
     state: &AppState,
     flow_state: &FlowState,
@@ -1009,6 +1457,7 @@ fn build_contract_whale_terminal_live_or_persisted_response(
             enabled,
             dry_run,
             ContractWhaleResponseRuntime {
+                flow_buckets: &[],
                 venue_health: Some(venue_health),
                 baselines: &baselines,
                 liquidations: &liquidations,
@@ -1130,10 +1579,16 @@ pub async fn contract_whale_history_route(
     State(state): State<AppState>,
     Query(query): Query<ContractWhaleQuery>,
 ) -> ApiJsonResult {
-    let history_query = parse_history_query(&query)?;
+    let mut history_query = parse_history_query(&query)?;
+    let runtime_config = contract_whale_runtime_config();
+    let v3_impact_filter =
+        runtime_config.impact_grade_v3.enabled && history_query.impact_level.is_some();
+    if v3_impact_filter {
+        history_query.impact_grade_version = Some(crate::contract_whale_monitor::volume_grade::canonical_grade_version(
+            history_query.symbol.as_deref().unwrap_or(""), &runtime_config.impact_grade_v3.grade_version));
+    }
     let symbol_for_filter = history_query.symbol.as_deref().unwrap_or("all").to_string();
     let config = state.config().contract_whale_monitor;
-    let runtime_config = contract_whale_runtime_config();
     if let Some(meta) =
         contract_market_mismatch_meta(&runtime_config, history_query.exchange.as_deref())
     {
@@ -1147,7 +1602,7 @@ pub async fn contract_whale_history_route(
             Some(meta),
         );
         enrich_contract_whale_response_with_state(&mut response, &state, &symbol_for_filter);
-        return Ok(Json(serde_json::json!(response)));
+        return Ok(Json(contract_whale_history_wire_value(response)));
     }
     if !config.enabled {
         let mut response = build_contract_whale_history_response(
@@ -1160,7 +1615,7 @@ pub async fn contract_whale_history_route(
             None,
         );
         enrich_contract_whale_response_with_state(&mut response, &state, &symbol_for_filter);
-        return Ok(Json(serde_json::json!(response)));
+        return Ok(Json(contract_whale_history_wire_value(response)));
     }
     if let Some(store) = state.contract_whale_store() {
         match store.query_contract_whale_signals(&history_query) {
@@ -1175,12 +1630,16 @@ pub async fn contract_whale_history_route(
                     None,
                     ContractWhaleLifecycleClock::Live { now_ms: now_ms() },
                 );
+                crate::api::contract_event_routes::decorate_v3_signal_grades(
+                    Some(&store),
+                    &mut response.items,
+                );
                 enrich_contract_whale_response_with_state(
                     &mut response,
                     &state,
                     &symbol_for_filter,
                 );
-                return Ok(Json(serde_json::json!(response)));
+                return Ok(Json(contract_whale_history_wire_value(response)));
             }
             Err(error) => {
                 tracing::warn!(
@@ -1198,12 +1657,48 @@ pub async fn contract_whale_history_route(
     ))
 }
 
+fn contract_whale_history_wire_value(response: ContractWhaleLatestResponse) -> serde_json::Value {
+    let mut value = serde_json::json!(response);
+    crate::api::contract_event_routes::sanitize_forecasts_for_wire(&mut value, &["items"]);
+    value
+}
+
+#[cfg(test)]
+mod causality_wire_history_tests {
+    use super::*;
+
+    #[test]
+    fn causality_wire_history_redacts_response_without_mutating_source() {
+        let mut signal:ContractWhaleSignal=serde_json::from_value(serde_json::json!({
+            "id":"history-wire-event","ts":1800000060000_i64,"symbol":"BTC","windowSec":60,
+            "signalType":"aggressive_buy","direction":"buy","severity":"high","score":90,
+            "totalVolumeBtc":400.0,"netVolumeBtc":20.0,"totalNotionalUsd":45000000.0,
+            "dominance":0.05,"mainExchange":"binance","exchanges":[],"dataQuality":90,
+            "discordEligible":false,"discordSent":false,"discordReason":"","finalResult":"",
+            "readOnly":true,"analysisOnly":true,"executionEnabled":false
+        })).unwrap();
+        let mut forecast=crate::contract_whale_monitor::impact_forecast::build_forecast(&signal,&[],&[],signal.ts);
+        forecast.outcome_availability_policy.clear();forecast.reference_availability_policy.clear();forecast.impact_score=99.0;
+        signal.multi_horizon_impact=Some(forecast);
+        let mut response=build_contract_whale_history_response(Vec::new(),"BTC",10,None,true,false,None);
+        response.items.push(signal.clone());
+        let wire=contract_whale_history_wire_value(response);
+        assert_eq!(wire["items"][0]["multiHorizonImpact"]["status"],"unavailable");
+        assert!(wire["items"][0]["multiHorizonImpact"].get("impactScore").is_none());
+        assert_eq!(signal.multi_horizon_impact.unwrap().impact_score,99.0);
+    }
+}
+
 fn enrich_contract_whale_response_with_state(
     response: &mut ContractWhaleLatestResponse,
     state: &AppState,
     symbol: &str,
 ) {
     if let Some(store) = state.contract_whale_store() {
+        crate::api::contract_event_routes::decorate_v3_signal_grades(
+            Some(&store),
+            &mut response.items,
+        );
         let diagnostics = decorate_contract_whale_oi_contexts(&store, &mut response.items);
         state.record_contract_whale_oi_resolver_diagnostics(diagnostics);
     }
@@ -1442,10 +1937,30 @@ fn enrich_contract_whale_response(
     spot_context: &ContractWhaleSpotConfirmationContext,
 ) {
     for signal in &mut response.items {
-        signal.spot_confirmation = spot_confirmation_for_signal(signal, spot_context);
+        // Historical snapshots keep event-time evidence. Current spot is summary context only.
         decorate_market_structure_scores(signal, response.summary.overall_data_quality);
     }
     refresh_response_summary_from_items(response, spot_context);
+}
+
+pub(crate) fn enrich_production_evidence(state: &AppState, items: &mut [ContractWhaleSignal]) {
+    if let Some(store) = state.contract_whale_store() {
+        let diagnostics = decorate_contract_whale_oi_contexts(&store, items);
+        state.record_contract_whale_oi_resolver_diagnostics(diagnostics);
+    }
+    for signal in items {
+        if signal.passive_execution.is_none() {
+            signal.passive_execution =
+                Some(state.contract_passive_evidence(&signal.symbol, signal.ts, signal.window_sec));
+        }
+        let context = state.spot_whale_service().contract_flow_context(
+            &signal.symbol,
+            signal.ts,
+            signal.window_sec,
+        );
+        signal.spot_confirmation = spot_confirmation_for_signal(signal, &context);
+        decorate_market_structure_scores(signal, signal.data_quality);
+    }
 }
 
 fn decorate_market_structure_scores(signal: &mut ContractWhaleSignal, _data_quality: u8) {
@@ -1505,6 +2020,7 @@ fn refresh_response_summary_from_items(
         &response.items,
         spot_context,
         response.summary.overall_data_quality,
+        response.summary.updated_at_ms,
     );
 }
 
@@ -1641,6 +2157,16 @@ fn spot_confirmation_for_signal(
     if base.status != "available" {
         return base.clone();
     }
+    if base
+        .latest_signal_at
+        .is_none_or(|ts| ts > signal.ts || signal.ts.saturating_sub(ts) > 60_000)
+    {
+        return ContractWhaleSpotConfirmationContext {
+            status: "no_spot_sample".into(),
+            confirmation_type: "unavailable_at_event".into(),
+            ..Default::default()
+        };
+    }
     let contract_direction = direction_key(signal.direction);
     let spot_direction = base.direction.as_str();
     let confirmation_type = match (contract_direction, spot_direction) {
@@ -1667,16 +2193,38 @@ fn market_structure_lite_from_items(
     items: &[ContractWhaleSignal],
     spot_context: &ContractWhaleSpotConfirmationContext,
     data_quality: u8,
+    at_ms: i64,
 ) -> ContractWhaleMarketStructureLite {
-    let Some(signal) = items.iter().max_by_key(|signal| signal.score) else {
+    let Some(signal) = items
+        .iter()
+        .filter(|signal| signal.ts <= at_ms && at_ms.saturating_sub(signal.ts) <= 180_000)
+        .max_by_key(|signal| signal.ts)
+    else {
         return ContractWhaleMarketStructureLite {
             status: "calm".to_string(),
             regime_type: "unclear".to_string(),
             data_quality,
-            reason: "暂无 CWM 主力合约信号，结构评分保持观察。".to_string(),
+            reason: "暂无近期合约行为证据，历史大额成交不代表当前结构。".to_string(),
             ..Default::default()
         };
     };
+    let causal_spot = |context: &ContractWhaleSpotConfirmationContext| {
+        context
+            .latest_signal_at
+            .is_some_and(|ts| ts <= signal.ts && signal.ts.saturating_sub(ts) <= 60_000)
+    };
+    let event_spot_context = if causal_spot(&signal.spot_confirmation) {
+        signal.spot_confirmation.clone()
+    } else if causal_spot(spot_context) {
+        spot_confirmation_for_signal(signal, spot_context)
+    } else {
+        ContractWhaleSpotConfirmationContext {
+            status: "no_spot_sample".into(),
+            confirmation_type: "unavailable_at_event".into(),
+            ..Default::default()
+        }
+    };
+    let spot_context = &event_spot_context;
     let runtime_config = contract_whale_runtime_config();
     let contract_score = if runtime_config.toxic_order.enable_contract_score {
         signal.score
@@ -1697,13 +2245,13 @@ fn market_structure_lite_from_items(
     let main_force_score = structure_raw.round().clamp(0.0, 100.0) as u8;
     let extreme_impact_score = extreme_impact_score(signal);
     let structure_bias = structure_bias(signal, &spot_context.confirmation_type);
-    let main_force_confirmed =
-        main_force_score >= 75 && data_quality >= 70 && cross_confirm_score >= 60;
+    // Compatibility field: public flow alignment does not identify an actor or
+    // prove new positions. Current anonymous process confirmation lives in the
+    // dedicated behavior-process read model.
+    let main_force_confirmed = false;
     let extreme_impact_confirmed = extreme_impact_score >= 85 && data_quality >= 70;
     let regime_type = market_regime_type(signal, &spot_context.confirmation_type);
-    let status = if main_force_confirmed || extreme_impact_confirmed {
-        "confirmed"
-    } else if main_force_score >= 55 || extreme_impact_score >= 65 {
+    let status = if main_force_score >= 55 || extreme_impact_score >= 65 {
         "watch"
     } else {
         "calm"
@@ -1813,8 +2361,8 @@ fn market_regime_type(signal: &ContractWhaleSignal, confirmation_type: &str) -> 
         "spot_absorption_against_contract_sell" => "downside_absorption",
         "spot_resistance_against_contract_buy" => "upside_resistance",
         "confirms_contract_direction" => match signal.direction {
-            ContractWhaleDirection::Buy => "main_force_long_build",
-            ContractWhaleDirection::Sell => "main_force_short_build",
+            ContractWhaleDirection::Buy => "active_buy_pressure",
+            ContractWhaleDirection::Sell => "active_sell_pressure",
             _ => "range_rotation",
         },
         "spot_divergence" => "range_rotation",
@@ -1848,8 +2396,14 @@ fn market_structure_confidence(
 
 fn market_structure_reason(regime_type: &str, confirmation_type: &str) -> String {
     match regime_type {
-        "main_force_long_build" => "合约主动买入与现货方向确认，主力建多概率提高。".to_string(),
-        "main_force_short_build" => "合约主动卖出与现货方向确认，主力建空概率提高。".to_string(),
+        "active_buy_pressure" => {
+            "事件时点合约主动买压与现货方向一致；匿名成交线索不能确认同一主体或新增多仓。"
+                .to_string()
+        }
+        "active_sell_pressure" => {
+            "事件时点合约主动卖压与现货方向一致；匿名成交线索不能确认同一主体或新增空仓。"
+                .to_string()
+        }
         "downside_absorption" => "合约卖压出现时现货呈承接/吸收，暂按下方吸收观察。".to_string(),
         "upside_resistance" => "合约买盘出现时现货呈压制/派发，暂按上方压制观察。".to_string(),
         "long_liquidation_cascade" | "contract_short_squeeze" => {
@@ -3277,6 +3831,7 @@ pub fn build_contract_whale_response_with_runtime(
         enabled,
         dry_run,
         ContractWhaleResponseRuntime {
+            flow_buckets: &[],
             venue_health,
             baselines: &BTreeMap::new(),
             liquidations: &BTreeMap::new(),
@@ -3321,7 +3876,7 @@ pub fn build_contract_whale_response_with_runtime_and_baselines(
         let Some(window) = flow_window_for_seconds(flow_state, window_sec) else {
             continue;
         };
-        let Some(stats) = stats_from_flow_window(
+        let Some(mut stats) = stats_from_flow_window(
             window,
             symbol,
             now,
@@ -3333,6 +3888,13 @@ pub fn build_contract_whale_response_with_runtime_and_baselines(
             continue;
         };
         detector_input_windows += 1;
+        stats.micro_volatility =
+            crate::contract_whale_monitor::aggregator::micro_volatility_from_buckets(
+                runtime.flow_buckets,
+                symbol,
+                now,
+                &contract_whale_runtime_config(),
+            );
         let decision =
             inspect_contract_whale_signal_with_config(&stats, &contract_whale_runtime_config());
         if let Some(signal) = decision.signal {
@@ -3496,7 +4058,9 @@ pub fn build_contract_whale_history_response_with_clock(
             .toxic_order
             .max_price_deviation_pct,
     );
-    items = apply_contract_whale_event_lifecycle(items, clock);
+    items = crate::contract_whale_monitor::event_lifecycle::project_contract_whale_event_lifecycle(
+        items, clock,
+    );
     let lifecycle_events = items.len();
     items = apply_contract_whale_event_quality_filter(items);
     apply_contract_whale_display_volume_filter(&mut items);
@@ -3565,7 +4129,7 @@ pub fn build_contract_whale_items_response(
             .toxic_order
             .max_price_deviation_pct,
     );
-    items = apply_contract_whale_event_lifecycle(
+    items = crate::contract_whale_monitor::event_lifecycle::project_contract_whale_event_lifecycle(
         items,
         ContractWhaleLifecycleClock::Live { now_ms: now },
     );
@@ -4016,22 +4580,27 @@ pub(crate) fn load_market_context(
 
 fn data_quality_score(window: &FlowWindow) -> u8 {
     let runtime_config = contract_whale_runtime_config();
-    let active_exchange_count = window
-        .venue_breakdown
+    let expected = runtime_config.enabled_exchanges();
+    if expected.is_empty() {
+        return 0;
+    }
+    let fresh = expected
         .iter()
-        .filter(|(exchange, breakdown)| {
-            runtime_config.exchange_enabled(exchange)
-                && breakdown.aggressive_buy_btc + breakdown.aggressive_sell_btc > 0.0
+        .filter(|exchange| {
+            window.venue_breakdown.get(*exchange).is_some_and(|row| {
+                let total = row.aggressive_buy_btc + row.aggressive_sell_btc;
+                total.is_finite()
+                    && total > 0.0
+                    && row.trade_count > 0
+                    && row.last_trade_ts.is_some_and(|ts| {
+                        ts <= window.now_ts && window.now_ts.saturating_sub(ts) <= 5000
+                    })
+                    && !window.data_quality.stale_venues.contains(exchange)
+            })
         })
         .count();
-    let has_active_trades = active_exchange_count > 0;
-    if has_active_trades && active_exchange_count >= 2 {
-        85
-    } else if has_active_trades {
-        70
-    } else {
-        40
-    }
+    // Completeness relative to configured sources, not a reward for venue count.
+    (40.0 + 55.0 * fresh as f64 / expected.len() as f64).round() as u8
 }
 
 fn market_context_quality_score(base: u8, context: &ContractWhaleMarketContext) -> u8 {
@@ -4397,6 +4966,7 @@ fn build_summary(
         items,
         &ContractWhaleSpotConfirmationContext::default(),
         overall_data_quality,
+        now,
     );
     let trade_opportunities = build_trade_opportunities(items, &market_structure_lite);
     let noise_suppression = build_noise_suppression_summary(build_stats, trade_opportunities.len());
@@ -5090,6 +5660,8 @@ pub fn parse_history_query(
         exchange: parse_exchange_filter(query.exchange.as_deref())?,
         min_abs_net_volume_btc: parse_net_direction_filter(query.net_direction.as_deref())?,
         impact_level: parse_impact_level_filter(query.impact_level.as_deref())?,
+        impact_grade_version: None,
+        threshold_profile: None,
         min_notional_usd: parse_optional_nonnegative_f64(
             query.min_notional_usd.as_deref(),
             "min_notional_usd",
@@ -5130,6 +5702,9 @@ fn parse_severity_filter(
     let Some(filter) = filter.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
+    if filter.eq_ignore_ascii_case("all") {
+        return Ok(None);
+    }
     match filter.to_ascii_lowercase().as_str() {
         "s" => Ok(Some(ContractWhaleSeverity::S)),
         "critical" => Ok(Some(ContractWhaleSeverity::Critical)),
@@ -5150,7 +5725,7 @@ fn parse_impact_level_filter(
         return Ok(None);
     }
     match filter.to_ascii_uppercase().as_str() {
-        "A" | "B" | "S" => Ok(Some(filter.to_ascii_uppercase())),
+        "C" | "B" | "A" | "S" => Ok(Some(filter.to_ascii_uppercase())),
         _ => Err(bad_request("impact_level_invalid")),
     }
 }
@@ -5161,6 +5736,9 @@ fn parse_signal_type_filter(
     let Some(filter) = filter.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
+    if filter.eq_ignore_ascii_case("all") {
+        return Ok(None);
+    }
     match normalize_token(filter).as_str() {
         "aggressivebuy" | "aggressive_buy" => Ok(Some(ContractWhaleSignalType::AggressiveBuy)),
         "aggressivesell" | "aggressive_sell" => Ok(Some(ContractWhaleSignalType::AggressiveSell)),
@@ -5180,6 +5758,9 @@ fn parse_direction_filter(
     let Some(filter) = filter.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
+    if filter.eq_ignore_ascii_case("all") {
+        return Ok(None);
+    }
     match normalize_token(filter).as_str() {
         "buy" | "long" | "activebuy" | "active_buy" | "aggressivebuy" | "aggressive_buy"
         | "主动买入" => Ok(Some(ContractWhaleDirection::Buy)),
@@ -5201,6 +5782,9 @@ fn parse_exchange_filter(
     let Some(filter) = filter.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
+    if filter.eq_ignore_ascii_case("all") {
+        return Ok(None);
+    }
     match filter.to_ascii_lowercase().as_str() {
         "binance" | "okx" | "bitfinex" | "coinbase" => Ok(Some(filter.to_ascii_lowercase())),
         _ => Err(bad_request("exchange_invalid")),
@@ -5213,6 +5797,9 @@ fn parse_window_sec_filter(
     let Some(filter) = filter.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
+    if filter.eq_ignore_ascii_case("all") {
+        return Ok(None);
+    }
     match filter.parse::<u64>() {
         Ok(window_sec @ (5 | 15 | 60)) => Ok(Some(window_sec)),
         _ => Err(bad_request("window_sec_invalid")),
@@ -5355,6 +5942,9 @@ fn parse_optional_bool(
     let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
+    if value.eq_ignore_ascii_case("all") {
+        return Ok(None);
+    }
     match value.to_ascii_lowercase().as_str() {
         "true" | "1" | "yes" => Ok(Some(true)),
         "false" | "0" | "no" => Ok(Some(false)),
@@ -5401,4 +5991,61 @@ fn bad_request(reason: &str) -> (StatusCode, Json<serde_json::Value>) {
             "executionEnabled": false
         })),
     )
+}
+
+#[cfg(test)]
+mod usefulness_semantics_tests {
+    use super::*;
+    const END: i64 = 1_791_234_000_000;
+    fn event(id: &str, ts: i64, score: u8, buy: bool) -> ContractWhaleSignal {
+        serde_json::from_value(serde_json::json!({
+            "id":id,"symbol":"BTC","ts":ts,"windowSec":60,"signalType":if buy {"aggressive_buy"} else {"aggressive_sell"},
+            "direction":if buy {"buy"} else {"sell"},"severity":"high","score":score,
+            "totalVolumeBtc":500.0,"netVolumeBtc":if buy {300.0} else {-300.0},"totalNotionalUsd":40_000_000.0,
+            "dominance":0.8,"priceMovePct":0.1,"mainExchange":"binance","exchanges":[],"dataQuality":95,
+            "discordEligible":false,"discordSent":false,"discordReason":"test","finalResult":"test",
+            "readOnly":true,"analysisOnly":true,"executionEnabled":false,
+            "spotConfirmation":{"status":"confirmed","confirmationType":"confirms_contract_direction","score":90,"latestSignalAt":ts}
+        })).unwrap()
+    }
+    #[test]
+    fn aligned_contract_and_spot_flow_do_not_identify_position_build_or_a_main_actor() {
+        let row = event("a", END - 1, 95, true);
+        let result = market_structure_lite_from_items(&[row], &Default::default(), 95, END);
+        assert!(!result.main_force_confirmed);
+        assert_eq!(result.regime_type, "active_buy_pressure");
+        assert!(!result.reason.contains("建多概率"));
+    }
+    #[test]
+    fn old_high_score_print_does_not_replace_new_current_structure() {
+        let old = event("old", END - 900_000, 99, true);
+        let current = event("current", END - 1, 50, false);
+        let result =
+            market_structure_lite_from_items(&[old, current], &Default::default(), 95, END);
+        assert_eq!(result.contract_score, 50);
+        assert_eq!(result.regime_type, "active_sell_pressure");
+        let expired = market_structure_lite_from_items(
+            &[event("expired", END - 900_000, 99, true)],
+            &Default::default(),
+            95,
+            END,
+        );
+        assert_eq!(expired.contract_score, 0);
+    }
+    #[test]
+    fn later_spot_data_cannot_confirm_an_earlier_contract_event() {
+        let mut row = event("event", END - 60_000, 90, true);
+        row.spot_confirmation = Default::default();
+        let context = ContractWhaleSpotConfirmationContext {
+            status: "available".into(),
+            direction: "buy".into(),
+            score: 90,
+            latest_signal_at: Some(END - 1),
+            ..Default::default()
+        };
+        let result = market_structure_lite_from_items(&[row], &context, 95, END);
+        assert_eq!(result.spot_score, 0);
+        assert_eq!(result.cross_confirm_score, 0);
+        assert!(!result.main_force_confirmed);
+    }
 }

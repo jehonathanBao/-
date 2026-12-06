@@ -570,18 +570,24 @@ mod tests {
             1,
             64,
             Duration::from_millis(10),
-            Duration::from_secs(1),
+            Duration::from_secs(30),
             Duration::from_millis(20),
         );
-        runtime
-            .get_or_spawn(key("events:ETH:stale"), || Ok(21))
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        // Seed an already-stale entry directly. Preparing a cache is not the
+        // behavior under test and must not race a 20 ms worker-start deadline.
+        runtime.inner.state.lock().await.cache.insert(
+            key("events:ETH:stale"),
+            super::CachedProjection {
+                completed_at: std::time::Instant::now() - Duration::from_millis(20),
+                completed_at_ms: 0,
+                value: 21,
+            },
+        );
+        let (finish_refresh, wait_for_assertion) = std::sync::mpsc::channel::<()>();
 
         let outcome = runtime
-            .get_or_spawn(key("events:ETH:stale"), || {
-                std::thread::sleep(Duration::from_millis(80));
+            .get_or_spawn(key("events:ETH:stale"), move || {
+                let _ = wait_for_assertion.recv();
                 Ok(22)
             })
             .await
@@ -600,6 +606,9 @@ mod tests {
             }
             ProjectionOutcome::Fresh { .. } => panic!("expected stale cache"),
         }
+        // Release even when the worker has not started yet. Dropping this sender
+        // on a failed assertion also unblocks the worker during runtime shutdown.
+        let _ = finish_refresh.send(());
     }
 
     #[tokio::test]

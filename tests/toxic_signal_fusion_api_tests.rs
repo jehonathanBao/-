@@ -57,6 +57,14 @@ async fn toxic_signal_fusion_api_returns_analysis_only_payloads() {
         .expect("signals array")
         .iter()
         .all(|signal| signal["readOnly"] == true));
+    assert!(recent_payload["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|warning| warning
+            .as_str()
+            .unwrap_or("")
+            .contains("Closed 1h Delta context is disabled")));
 
     let by_symbol = test_http_get(format!("http://{addr}/api/toxicity/fusion/{}", "BTC-PERP"))
         .await

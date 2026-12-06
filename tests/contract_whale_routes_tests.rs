@@ -123,6 +123,7 @@ fn contract_whale_exchange_health_does_not_use_another_symbols_global_trade() {
         true,
         true,
         ContractWhaleResponseRuntime {
+            flow_buckets: &[],
             venue_health: Some(&venue_health),
             baselines: &BTreeMap::new(),
             liquidations: &BTreeMap::new(),
@@ -169,6 +170,7 @@ fn contract_whale_exchange_health_prioritizes_reconnecting_over_stale_symbol_flo
         true,
         true,
         ContractWhaleResponseRuntime {
+            flow_buckets: &[],
             venue_health: Some(&venue_health),
             baselines: &BTreeMap::new(),
             liquidations: &BTreeMap::new(),
@@ -204,6 +206,7 @@ fn contract_whale_response_filters_latest_signals_by_severity() {
         true,
         true,
         ContractWhaleResponseRuntime {
+            flow_buckets: &[],
             venue_health: None,
             baselines: &BTreeMap::from([(
                 15,
@@ -471,6 +474,7 @@ fn contract_whale_response_includes_dynamic_and_percentile_quality_baselines() {
         true,
         true,
         ContractWhaleResponseRuntime {
+            flow_buckets: &[],
             venue_health: None,
             baselines: &baselines,
             liquidations: &liquidations,
@@ -509,6 +513,7 @@ fn contract_whale_summary_exposes_warmup_and_disables_push_during_warmup() {
         true,
         false,
         ContractWhaleResponseRuntime {
+            flow_buckets: &[],
             venue_health: None,
             baselines: &BTreeMap::new(),
             liquidations: &BTreeMap::new(),
@@ -570,6 +575,7 @@ fn contract_whale_response_merges_same_wave_multi_window_signals() {
         true,
         false,
         ContractWhaleResponseRuntime {
+            flow_buckets: &[],
             venue_health: None,
             baselines: &baselines,
             liquidations: &BTreeMap::new(),
@@ -682,6 +688,38 @@ fn trading_decision_response_ranks_tradeable_setup_and_emits_no_trade_zone_for_c
     assert_eq!(decision.noise_suppression.tradeable_setups, 1);
     assert!(!decision.no_trade_zones.is_empty());
     assert!(!decision.no_trade_zones[0].reason.is_empty());
+}
+
+#[test]
+fn trading_decision_response_fails_closed_without_confirmed_v3_grade() {
+    let _guard = contract_whale_test_guard();
+    let mut signal = persisted_signal(1_700_000_030_000, ContractWhaleSeverity::Critical);
+    signal.impact_grade_state = None;
+    signal.impact_grade_version = None;
+
+    let decision = build_trading_decision_response(
+        "BTC",
+        &[signal],
+        &ContractWhaleMarketStructureLite::default(),
+        ContractWhaleNoiseSuppressionSummary {
+            raw_candidates: 1,
+            ..Default::default()
+        },
+        1_700_000_090_000,
+    );
+
+    assert!(decision.top_setups.is_empty());
+    assert_eq!(decision.noise_suppression.tradeable_setups, 0);
+    assert_eq!(decision.strategy_status, "experimental");
+    assert!(!decision.strategy_production_ready);
+    assert_eq!(
+        decision.strategy_gate_reason,
+        "walk_forward_validation_pending"
+    );
+    assert!(decision
+        .no_trade_zones
+        .iter()
+        .any(|zone| zone.reason.contains("V3")));
 }
 
 #[test]
@@ -840,6 +878,23 @@ fn intelligence_response_includes_signal_compression_trade_ideas_and_risk_contex
     assert!(response.signal_compression.quality_score <= 100);
     assert!(response.trade_ideas.len() <= 3);
     assert!(response.risk_context.no_trade_zones.len() <= 3);
+    assert!(!response.liquidity_behaviors.is_empty());
+    assert!(response.liquidity_behaviors.iter().all(|behavior| {
+        behavior.low_price.is_finite()
+            && behavior.high_price.is_finite()
+            && behavior.range_label.contains("估算参考风险带")
+            && behavior.range_label.contains("需确认")
+    }));
+    assert!(response.opportunity_map.iter().all(|zone| {
+        zone.low_price.is_finite()
+            && zone.high_price.is_finite()
+            && zone.range_label.contains("估算参考风险带")
+            && zone.range_label.contains("需确认")
+    }));
+    assert!(response.trade_ideas.iter().all(|idea| {
+        idea.pressure_zone.label.contains("估算参考风险带")
+            && idea.risk_boundary.reason.contains("需确认")
+    }));
 }
 
 #[test]
@@ -1434,6 +1489,7 @@ fn final_event_store_response_keeps_source_signal_as_read_only_projection_eviden
 
 #[test]
 fn final_event_store_computes_cross_event_impact_normalization() {
+    use btc_toxic_flow_monitor_rs::normalization::market_impact::MarketImpactBaseline;
     let mut low = persisted_signal(1_700_000_000_000, ContractWhaleSeverity::Medium);
     low.id = "contract-whale:BTC:15:1700000000000:low".to_string();
     low.total_volume_btc = 520.0;
@@ -1459,6 +1515,12 @@ fn final_event_store_computes_cross_event_impact_normalization() {
     high.total_volume_btc = 1_500.0;
     high.net_volume_btc = 1_280.0;
     high.total_notional_usd = 96_000_000.0;
+    high.impact_level = None;
+    high.impact_score = None;
+    high.impact_z_score = None;
+    high.percentile_level = None;
+    high.normalized_strength = None;
+    high.impact_grade_state = Some("evidence_insufficient".into());
 
     let response = build_contract_whale_history_response(
         vec![high, mid, low],
@@ -1477,10 +1539,21 @@ fn final_event_store_computes_cross_event_impact_normalization() {
         .iter()
         .find(|event| (event.raw_volume - 1_500.0).abs() < f64::EPSILON)
         .expect("highest-volume event should be present");
-    assert!(strongest.impact_score > 1.0);
-    assert!(strongest.z_score > 1.0);
-    assert!(strongest.percentile >= 90.0);
-    assert_eq!(strongest.normalized_strength, "EXTREME");
+    // Cohort statistics remain available as diagnostics, but a page's largest
+    // row cannot manufacture canonical evidence or an event importance grade.
+    let cohort = MarketImpactBaseline::from_volumes(
+        response.items.iter().map(|signal| signal.total_volume_btc),
+    )
+    .normalize(strongest.raw_volume);
+    assert!(cohort.impact_score > 1.0);
+    assert!(cohort.z_score > 1.0);
+    assert!(cohort.percentile >= 90.0);
+    assert_eq!(cohort.normalized_strength, "EXTREME");
+    assert_eq!(strongest.impact_grade, "UNRATED");
+    assert_eq!(strongest.impact_score, 0.0);
+    assert_eq!(strongest.z_score, 0.0);
+    assert_eq!(strongest.percentile, 0.0);
+    assert_eq!(strongest.normalized_strength, "PENDING");
     assert_eq!(strongest.direction_bias, "buy");
 }
 
@@ -1652,13 +1725,16 @@ fn contract_whale_history_response_clusters_same_intent_trajectory() {
     );
     assert_eq!(latest.whale_action.action_type, "aggressive_buy");
     assert_eq!(latest.trajectory.actions.len(), 2);
-    assert_eq!(latest.trajectory.intent, "accumulation");
+    assert_eq!(
+        latest.trajectory.intent, "unknown",
+        "two actions over 45 seconds are insufficient for a sustained hypothesis"
+    );
     assert_eq!(
         latest.trajectory.regime_path,
         vec!["accumulation".to_string()]
     );
     assert!(latest.trajectory.stealth_profile.gamma > 0.0);
-    assert!(latest.trajectory.conclusion.contains("主力分批吸筹"));
+    assert!(latest.trajectory.conclusion.contains("证据不足"));
 }
 
 #[test]
@@ -1997,6 +2073,74 @@ fn high_conviction_window() -> FlowWindow {
     }
 }
 
+#[test]
+fn producer_builder_keeps_sampled_micro_volatility_in_persisted_signal() {
+    use btc_toxic_flow_monitor_rs::contract_whale_monitor::types::ContractFlowBucket;
+    let _guard = contract_whale_test_guard();
+    reset_contract_whale_runtime_config();
+    let window = high_conviction_window();
+    let now = window.now_ts;
+    let flow = FlowState {
+        symbol: "BTC-PERP".into(),
+        updated_at: now,
+        windows: BTreeMap::from([("15000".into(), window)]),
+    };
+    let buckets = (0..90)
+        .map(|second| ContractFlowBucket {
+            ts_bucket: now - second * 1000,
+            exchange: "binance".into(),
+            symbol: "BTC".into(),
+            buy_volume_btc: 10.0,
+            buy_notional_usd: 700000.0,
+            trade_count: 10,
+            vwap: Some(70000.0 + second as f64),
+            ..Default::default()
+        })
+        .collect::<Vec<_>>();
+    let response = build_contract_whale_response_with_runtime_and_baselines(
+        &flow,
+        "BTC",
+        50,
+        None,
+        true,
+        true,
+        ContractWhaleResponseRuntime {
+            flow_buckets: &buckets,
+            venue_health: None,
+            baselines: &BTreeMap::new(),
+            liquidations: &BTreeMap::new(),
+            market_context: &Default::default(),
+            booted_at_ms: None,
+        },
+    );
+    let signal = response.items.first().expect("qualified producer signal");
+    assert_eq!(
+        signal
+            .classification_v2
+            .dynamic_thresholds
+            .volatility_source,
+        "flow_1s_vwap"
+    );
+    assert!(
+        signal
+            .classification_v2
+            .dynamic_thresholds
+            .volatility_sample_count
+            >= 60
+    );
+    let snapshot = serde_json::to_value(signal).unwrap();
+    assert_eq!(
+        snapshot["dynamicThresholds"]["volatilitySource"],
+        "flow_1s_vwap"
+    );
+    assert!(
+        snapshot["dynamicThresholds"]["volatilitySampleCount"]
+            .as_u64()
+            .unwrap()
+            >= 60
+    );
+}
+
 fn breakdown(buy: f64, sell: f64) -> VenueFlowBreakdown {
     breakdown_at_price(buy, sell, 70_000.0)
 }
@@ -2030,6 +2174,8 @@ fn persisted_signal(
     signal.ts = ts;
     signal.id = format!("contract-whale:BTC:15:{ts}:buy");
     signal.severity = severity;
+    signal.impact_grade_state = Some("confirmed".to_string());
+    signal.impact_grade_version = Some("cwm_impact_v3_2".to_string());
     signal
 }
 

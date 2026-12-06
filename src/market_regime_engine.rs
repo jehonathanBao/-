@@ -429,8 +429,17 @@ impl MarketRegimeService {
                 tokio::time::interval(std::time::Duration::from_millis(interval_ms));
             loop {
                 interval.tick().await;
-                let features = provider();
-                service.analyze_and_update(&features);
+                let worker_service = service.clone();
+                // The production provider opens and queries SQLite. Keep its
+                // complete read/update tail off the async executor, and return
+                // this same FnMut only after the current round has completed.
+                provider = tokio::task::spawn_blocking(move || {
+                    let features = provider();
+                    worker_service.analyze_and_update(&features);
+                    provider
+                })
+                .await
+                .unwrap_or_else(|_| panic!("market_regime_provider_worker_failed"));
             }
         });
         *self.task.write() = Some(handle);

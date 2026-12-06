@@ -9,6 +9,12 @@ vi.mock("axios", () => ({
 }));
 
 describe("liquidation cascade api availability", () => {
+  it("keeps unavailable depth distinct from zero and preserves the proxy basis", async () => {
+    axios.get.mockResolvedValueOnce({ data: { symbol: "BTCUSDT", cascadePressureScore: 0.31, status: "CALM", direction: "NEUTRAL", components: { liquidityGap: null }, featureBasis: { volumeSpike: "unavailable", liquidityGap: "unavailable", depthWithdrawal: "observed_withdrawal" }, forecastSupported: false, estimatedMove: null, timeWindow: null } });
+    const result = await fetchLiquidationCascade("BTCUSDT");
+    expect(result.data).toMatchObject({ forecastSupported: false, estimatedMove: null, timeWindow: null, featureBasis: { volumeSpike: "unavailable", liquidityGap: "unavailable", depthWithdrawal: "observed_withdrawal" } });
+    expect(result.data.components.liquidityGap).toBeNull();
+  });
   beforeEach(() => {
     axios.get.mockReset();
   });
@@ -38,7 +44,7 @@ describe("liquidation cascade api availability", () => {
     axios.get.mockResolvedValueOnce({
       data: {
         symbol: "BTCUSDT",
-        cascadeProbability: 0.42,
+        cascadePressureScore: 0.42,
         status: "WARNING",
         direction: "DOWN",
         components: {},
@@ -59,7 +65,7 @@ describe("liquidation cascade api availability", () => {
     axios.get.mockResolvedValueOnce({
       data: {
         symbol: "BTCUSDT",
-        cascadeProbability: 0.95,
+        cascadePressureScore: 0.95,
         status: "IMMINENT",
         direction: "DOWN",
         components: {},

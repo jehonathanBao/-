@@ -1,0 +1,25 @@
+[Unit]
+Description=Altcoin anomaly monitor with verified storage limits
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+PartOf=docker.service
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/toxic-order-monitor-rs
+EnvironmentFile=/opt/toxic-order-monitor-rs/deploy/bacm.env
+ExecStartPre=/usr/bin/bash /opt/toxic-order-monitor-rs/deploy/bacm-quota.sh --base /srv/bacm-quota --mount
+ExecStartPre=/usr/bin/bash /opt/toxic-order-monitor-rs/deploy/bacm-quota.sh --base /srv/bacm-quota --check
+ExecStart=/usr/bin/docker compose -p bacm-anomaly -f /opt/toxic-order-monitor-rs/deploy/bacm-anomaly.compose.yml --profile bacm up -d --no-build bacm-anomaly
+ExecStartPost=/usr/bin/python3 /opt/toxic-order-monitor-rs/deploy/bacm-pin-resources.py
+ExecStop=/usr/bin/docker compose -p bacm-anomaly -f /opt/toxic-order-monitor-rs/deploy/bacm-anomaly.compose.yml --profile bacm stop -t 30 bacm-anomaly
+TimeoutStartSec=180
+TimeoutStopSec=60
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

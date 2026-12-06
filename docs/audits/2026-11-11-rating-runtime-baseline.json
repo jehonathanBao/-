@@ -1,0 +1,71 @@
+{
+  "schemaVersion": "rating-baseline-v1",
+  "capturedAt": "2026-11-11T07:14:19.670294+00:00",
+  "backend": {
+    "containerId": "63f1751cff67807710e3c43293a2dd22340b707b0b7cc99bc64edeeac0299b74",
+    "imageId": "sha256:d87abb1153e930ddebd25c9c149b7829be1259252184ff9da76ddf696da36b35",
+    "startedAt": "2026-11-11T05:11:24.468670669Z",
+    "restarts": 0,
+    "status": "running",
+    "health": "healthy",
+    "binarySha256": "f3c20094ff6f90e7f0599bec052c85874744f077e6fbc8f760b19a34eb2aff16",
+    "pauseFlags": {
+      "CONTRACT_WHALE_OUTCOME_CALIBRATION_ENABLED": "false",
+      "CONTRACT_WHALE_GRADE_BACKFILL_PAUSED": "true"
+    }
+  },
+  "healthz": {
+    "ok": true,
+    "sourceRevision": "c12aabc9a0de9851f718faccd4e09c9a54d905571b0a5f3aa527b96552535c11"
+  },
+  "readyz": {
+    "ok": true,
+    "runtime": "ready",
+    "storage": "ready"
+  },
+  "frontend": {
+    "indexSha256": "aaa0ad974f1f47ba312413e838398725f97328d58f2f3704899dfae936dca05d",
+    "assets": [
+      {
+        "path": "/assets/app-FHG87Mlz.js",
+        "sha256": "a7c937e8a3714a3c9c20c4d6ddb8a1c46ed627d8638d6f09ba206bf450547906"
+      },
+      {
+        "path": "/assets/app-dN9rxwvj.css",
+        "sha256": "3832331d04a95e704116df4b8bf527f16b736a24ecd10d35c93b0b5dc7ac35fe"
+      },
+      {
+        "path": "/assets/react-vendor-BNxT81kF.js",
+        "sha256": "ef5d20cb896fa6562391654b9bf44be89ff8d45f8acd65daa92104b50c3d8d29"
+      },
+      {
+        "path": "/assets/vendor-BsxhU9N-.js",
+        "sha256": "96ef98524b802cfd266a6b09914c7cfe90e2cd8e6f31af43495776b5d114a3f9"
+      }
+    ]
+  },
+  "events": {
+    "dataState": "fresh",
+    "degraded": false,
+    "snapshotBound": true,
+    "versions": [
+      "cwm_impact_v3_5_volume_timeframe_v1"
+    ],
+    "sampleRows": 3
+  },
+  "contract": {
+    "sourcePolicy": "btc_binance_only_v1",
+    "volumePolicy": "volume_timeframe_grade_v1",
+    "v4Versions": [
+      "cwm_impact_v4_1_calibration_v2",
+      "cwm_impact_v4_2_hybrid_calibration_v2"
+    ],
+    "legacyOutcome": "v3_impact_grade_outcomes",
+    "costPolicy": "declared-config-not-historical-realized",
+    "cohort": "BTC perp; endpoint sample limit 3; not population statistics",
+    "basis": "audited source contracts; runtime configuration not independently verified"
+  },
+  "tools": {
+    "python": "3.12.3"
+  }
+}

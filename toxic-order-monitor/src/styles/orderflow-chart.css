@@ -1,0 +1,17 @@
+.orderflow-chart { padding: 10px; }
+.orderflow-chart > :first-child { padding-bottom: 8px; gap: 8px; }
+.orderflow-chart .research-readouts { margin-top: 4px; padding-bottom: 6px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.orderflow-chart .research-readouts > div { padding: 5px 10px; min-width: 0; }
+.orderflow-chart .research-readouts p { margin: 0; font-size: 12px; }
+.orderflow-chart .research-readouts p + p { margin-top: 3px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.orderflow-chart [data-testid=vela-price-chart] { margin-top: 8px; }
+.workspace-route-binance-orderflow .workspace-page-header { padding: 8px 12px; margin-bottom: 8px; }
+.workspace-route-binance-orderflow .workspace-page-heading h2 { font-size: 18px; line-height: 24px; }
+.workspace-route-binance-orderflow .workspace-page-heading > span { font-size: 12px; line-height: 1.4; }
+.workspace-route-binance-orderflow .workspace-content { animation: none; }
+@media (max-width: 767px) {
+  .orderflow-chart .research-readouts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .orderflow-chart .research-readouts > div { border-left: 0; }
+  .orderflow-chart .research-readouts p { font-size: 11px; }
+  .orderflow-chart .research-readouts p + p { font-size: 13px; }
+}

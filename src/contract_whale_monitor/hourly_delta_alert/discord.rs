@@ -1,8 +1,8 @@
 use std::time::Duration;
 
+use crate::alerts::discord_delivery::{validate_webhook_url, DiscordDeliveryClient};
 use chrono::{FixedOffset, TimeZone};
 use serde_json::Value;
-use url::Url;
 
 use crate::normalizers::trade::now_ms;
 
@@ -59,6 +59,9 @@ pub struct HourlyDeltaDiscordOutcome {
     pub reason: String,
     pub sent_at_ms: Option<i64>,
     pub payload: Option<Value>,
+    /// Persistent queue eligibility, separate from the immediate transport retry.
+    /// Unconfirmed delivery uses bounded deferred retries and may duplicate a
+    /// message already saved by Discord (at-least-once, not exactly-once).
     pub retryable: bool,
 }
 
@@ -269,10 +272,7 @@ pub async fn notify_hourly_delta_discord(
         return outcome(true, false, false, &reason, None, payload, false);
     }
 
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_millis(settings.timeout_ms))
-        .build()
-    {
+    let client = match DiscordDeliveryClient::new(Duration::from_millis(settings.timeout_ms)) {
         Ok(client) => client,
         Err(_) => {
             return outcome(
@@ -287,47 +287,54 @@ pub async fn notify_hourly_delta_discord(
         }
     };
 
+    let delivery_payload =
+        crate::alerts::discord_mentions::prepare_discord_delivery(payload.clone(), true);
+    deliver_confirmed_payload(settings, result, payload, || {
+        client.send(webhook_url, &delivery_payload)
+    })
+    .await
+}
+
+async fn deliver_confirmed_payload<F, Fut>(
+    settings: &HourlyDeltaDiscordSettings,
+    result: &HourlyDeltaResult,
+    payload: Value,
+    mut send: F,
+) -> HourlyDeltaDiscordOutcome
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<
+        Output = Result<
+            crate::alerts::discord_delivery::DiscordDeliveryReceipt,
+            crate::alerts::discord_delivery::DiscordDeliveryError,
+        >,
+    >,
+{
     for attempt in 1..=settings.max_attempts {
-        match client.post(webhook_url).json(&payload).send().await {
-            Ok(response) if response.status().is_success() => {
+        match send().await {
+            Ok(_) => {
                 let sent_at_ms = now_ms();
                 tracing::info!(
                     target: LOG_TARGET,
                     event = format!("{LOG_EVENTS_PREFIX}.discord.sent"),
                     record_key = result.record_key.as_str(),
-                    status = response.status().as_u16(),
+                    status = 200,
                     "{} hourly_delta discord sent",
                     LOG_PREFIX
                 );
                 return outcome(true, true, false, "sent", Some(sent_at_ms), payload, false);
             }
-            Ok(response) => {
-                let status = response.status();
-                let retryable =
-                    status.as_u16() == 429 || status.as_u16() == 408 || status.is_server_error();
-                if !retryable || attempt >= settings.max_attempts {
-                    return outcome(
-                        true,
-                        false,
-                        false,
-                        &format!("http_{}", status.as_u16()),
-                        None,
-                        payload,
-                        retryable,
-                    );
-                }
-                tokio::time::sleep(Duration::from_millis(500 * attempt as u64)).await;
-            }
             Err(error) => {
-                if attempt >= settings.max_attempts {
+                let immediate_retryable = error.retryable();
+                if !immediate_retryable || attempt >= settings.max_attempts {
                     return outcome(
                         true,
                         false,
                         false,
-                        &format!("transport:{error}"),
+                        &error.to_string(),
                         None,
                         payload,
-                        true,
+                        error.queue_retryable(),
                     );
                 }
                 tokio::time::sleep(Duration::from_millis(500 * attempt as u64)).await;
@@ -339,18 +346,7 @@ pub async fn notify_hourly_delta_discord(
 }
 
 pub fn validate_discord_webhook_url(raw: &str) -> Result<(), String> {
-    let url = Url::parse(raw).map_err(|_| "webhook_invalid".to_string())?;
-    if url.scheme() != "https" {
-        return Err("webhook_invalid".to_string());
-    }
-    let host = url.host_str().unwrap_or_default();
-    if !(host == "discord.com" || host == "discordapp.com" || host.ends_with(".discord.com")) {
-        return Err("webhook_invalid".to_string());
-    }
-    if !url.path().contains("/api/webhooks/") {
-        return Err("webhook_invalid".to_string());
-    }
-    Ok(())
+    validate_webhook_url(raw).map_err(|error| error.to_string())
 }
 
 pub fn format_utc8_period(open_ms: i64, close_ms: i64) -> String {
@@ -479,5 +475,117 @@ mod tests {
         assert!(outcome.dry_run);
         assert!(!outcome.sent);
         assert_eq!(outcome.reason, "dry_run");
+    }
+
+    #[tokio::test]
+    async fn uncertain_discord_hourly_receipt_defers_without_marking_sent() {
+        use crate::alerts::discord_delivery::test_support::{
+            decode_receipt, isolated_store, VALID_RECEIPT,
+        };
+        use crate::contract_whale_monitor::hourly_delta_alert::types::HourlyDeltaDiscordStatus;
+        use crate::storage::hourly_delta_repo::HourlyDeltaRepo;
+        use std::cell::Cell;
+
+        for bad_receipt in ["{}", r#"{"id":"123456789012345678","channel_id":"#] {
+            let result = sample_result(2800.0);
+            let now = result.kline_close_time_ms;
+            let store = isolated_store();
+            store
+                .upsert_hourly_delta_closed_result_with_outbox(&result, now, true)
+                .unwrap();
+            assert_eq!(
+                store.claim_hourly_delta_discord_outbox(1, now).unwrap()[0].attempts,
+                1
+            );
+            let settings = HourlyDeltaDiscordSettings {
+                enabled: true,
+                dry_run: false,
+                webhook_url: None,
+                timeout_ms: 1000,
+                max_attempts: 3,
+            };
+            let calls = Cell::new(0);
+            let failed = deliver_confirmed_payload(
+                &settings,
+                &result,
+                serde_json::json!({"content":"TEST"}),
+                || {
+                    calls.set(calls.get() + 1);
+                    decode_receipt(bad_receipt)
+                },
+            )
+            .await;
+            assert_eq!(
+                calls.get(),
+                1,
+                "uncertain response must not be retried immediately"
+            );
+            assert!(!failed.sent);
+            assert_eq!(failed.sent_at_ms, None);
+            assert_eq!(failed.reason, "delivery_unconfirmed");
+            assert!(
+                failed.retryable,
+                "persistent queue must retain bounded deferred retries"
+            );
+            assert_ne!(
+                store
+                    .get_hourly_delta_record(&result.record_key)
+                    .unwrap()
+                    .unwrap()
+                    .discord_status,
+                HourlyDeltaDiscordStatus::Sent
+            );
+            store
+                .finish_hourly_delta_discord_outbox(
+                    &result.record_key,
+                    HourlyDeltaDiscordStatus::Retry,
+                    Some(now + 30_000),
+                    None,
+                    Some(&failed.reason),
+                )
+                .unwrap();
+            assert!(store
+                .claim_hourly_delta_discord_outbox(1, now + 29_999)
+                .unwrap()
+                .is_empty());
+            assert_eq!(
+                store
+                    .claim_hourly_delta_discord_outbox(1, now + 30_000)
+                    .unwrap()[0]
+                    .attempts,
+                2
+            );
+            let sent = deliver_confirmed_payload(
+                &settings,
+                &result,
+                serde_json::json!({"content":"TEST"}),
+                || decode_receipt(VALID_RECEIPT),
+            )
+            .await;
+            assert!(sent.sent);
+            assert!(sent.sent_at_ms.is_some());
+            assert!(!sent.retryable);
+            store
+                .finish_hourly_delta_discord_outbox(
+                    &result.record_key,
+                    HourlyDeltaDiscordStatus::Sent,
+                    None,
+                    sent.sent_at_ms,
+                    None,
+                )
+                .unwrap();
+            assert_eq!(
+                store
+                    .get_hourly_delta_record(&result.record_key)
+                    .unwrap()
+                    .unwrap()
+                    .discord_status,
+                HourlyDeltaDiscordStatus::Sent
+            );
+            assert!(store
+                .claim_hourly_delta_discord_outbox(1, now + 60_000)
+                .unwrap()
+                .is_empty());
+        }
     }
 }

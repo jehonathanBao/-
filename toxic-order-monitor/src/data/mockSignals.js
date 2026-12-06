@@ -1,3 +1,4 @@
+// Synthetic fixtures for tests and explicitly enabled development demos only.
 export const mockSignals = [
   {
     id: "sig_001",

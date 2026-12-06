@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 
-use crate::semantic::contract::{SemanticRiskState, SemanticType};
+use crate::{
+    contract_whale_monitor::impact_forecast::ContractWhaleMultiHorizonImpactForecast,
+    semantic::contract::{SemanticRiskState, SemanticType},
+};
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
@@ -178,6 +181,20 @@ pub struct ContractFundingSnapshot {
     pub exchange: ContractExchange,
     pub symbol: String,
     pub funding_rate: f64,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContractReferencePriceSnapshot {
+    pub ts_bucket: i64,
+    pub exchange: ContractExchange,
+    pub symbol: String,
+    pub price_source: String,
+    pub price: f64,
+    #[serde(default)]
+    pub premium_bps: Option<f64>,
+    pub event_time_ms: i64,
+    pub received_at_ms: i64,
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -542,8 +559,8 @@ pub enum ContractWhaleOiContextTag {
 impl ContractWhaleOiContextTag {
     pub fn label(self) -> &'static str {
         match self {
-            Self::NewLongBuild => "新多开仓",
-            Self::NewShortBuild => "新空开仓",
+            Self::NewLongBuild => "偏多新增仓位候选",
+            Self::NewShortBuild => "偏空新增仓位候选",
             Self::ShortCovering => "空头回补",
             Self::LongUnwind => "多头平仓",
             Self::OiNotConfirmed => "OI 不确认",
@@ -1023,6 +1040,10 @@ impl Default for ContractWhaleLiquidationZone {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContractWhaleForcedFlowAttribution {
+    #[serde(default = "unknown_attribution_share")]
+    pub unknown_pct: f64,
+    #[serde(default)]
+    pub semantics: String,
     #[serde(default)]
     pub whale_pct: f64,
     #[serde(default)]
@@ -1036,12 +1057,18 @@ pub struct ContractWhaleForcedFlowAttribution {
 impl Default for ContractWhaleForcedFlowAttribution {
     fn default() -> Self {
         Self {
-            whale_pct: 1.0,
+            unknown_pct: 1.0,
+            semantics: "participant_identity_unavailable_sampled_liquidations_only".into(),
+            whale_pct: 0.0,
             retail_pct: 0.0,
             liquidation_pct: 0.0,
-            dominant_driver: "whale_initiated_flow".to_string(),
+            dominant_driver: "active_flow_unattributed".to_string(),
         }
     }
+}
+
+fn unknown_attribution_share() -> f64 {
+    1.0
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -1097,7 +1124,7 @@ impl Default for ContractWhaleLiquidationForce {
     fn default() -> Self {
         Self {
             active_zone: "neutral".to_string(),
-            primary_driver: "whale_initiated_flow".to_string(),
+            primary_driver: "active_flow_unattributed".to_string(),
             long_liquidation_pressure: 0,
             short_squeeze_pressure: 0,
             stop_hunt_probability: 0,
@@ -1155,14 +1182,14 @@ pub struct ContractWhaleMarketDriver {
 impl Default for ContractWhaleMarketDriver {
     fn default() -> Self {
         Self {
-            primary_driver: "whale_intent".to_string(),
-            market_state: "whale_led_expansion".to_string(),
-            whale_intent_pct: 1.0,
+            primary_driver: "active_flow_unattributed".to_string(),
+            market_state: "unknown".to_string(),
+            whale_intent_pct: 0.0,
             liquidity_forcing_pct: 0.0,
             derivatives_pressure_pct: 0.0,
             reflexivity_pct: 0.0,
             components: Vec::new(),
-            interpretation: "市场主要由主动资金流驱动。".to_string(),
+            interpretation: "主导行为证据不足，交易者身份不可识别。".to_string(),
         }
     }
 }
@@ -1208,6 +1235,12 @@ pub struct ContractWhaleSignalSnapshot {
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContractWhaleEventLifecycle {
+    /// Earliest covered raw window; independent from the winning peak snapshot.
+    #[serde(default)]
+    pub flow_start_time: i64,
+    /// Sum of actual USD amounts in distinct public trade buckets, never a price conversion.
+    #[serde(default)]
+    pub unique_turnover_notional_usd: Option<f64>,
     #[serde(default)]
     pub event_id: String,
     #[serde(default)]
@@ -1275,6 +1308,10 @@ impl Default for ContractWhaleEventQuality {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContractWhaleSignal {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sustained_flow: Option<super::sustained_flow::SustainedFlowEvidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passive_execution: Option<super::passive_execution::PassiveExecutionEvidence>,
     pub id: String,
     pub ts: i64,
     pub symbol: String,
@@ -1347,6 +1384,21 @@ pub struct ContractWhaleSignal {
     pub impact_score: Option<f64>,
     #[serde(default)]
     pub impact_z_score: Option<f64>,
+    /// Persisted V3 lifecycle metadata, populated by API decoration after
+    /// the event-owned assessment is loaded from SQLite.
+    #[serde(default)]
+    pub impact_grade_state: Option<String>,
+    #[serde(default)]
+    pub impact_grade_version: Option<String>,
+    #[serde(default)]
+    pub impact_reason_codes: Vec<String>,
+    /// Persisted evidence from the same canonical assessment as the grade.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impact_evidence: Option<super::impact_grade::ImpactGradeEvidence>,
+    /// Immutable V4.1 T0 forecast snapshot, populated by API decoration as
+    /// soon as the event row is durable. It is separate from later outcomes.
+    #[serde(default)]
+    pub multi_horizon_impact: Option<ContractWhaleMultiHorizonImpactForecast>,
     #[serde(default)]
     pub multi_exchange_confirmed: bool,
     #[serde(default)]
@@ -1669,6 +1721,12 @@ pub struct ContractWhaleTradingDecisionResponse {
     #[serde(default)]
     pub noise_suppression: ContractWhaleNoiseSuppressionSummary,
     #[serde(default)]
+    pub strategy_status: String,
+    #[serde(default)]
+    pub strategy_production_ready: bool,
+    #[serde(default)]
+    pub strategy_gate_reason: String,
+    #[serde(default)]
     pub top_setups: Vec<ContractWhaleTradingSetup>,
     #[serde(default)]
     pub no_trade_zones: Vec<ContractWhaleNoTradeZone>,
@@ -1840,6 +1898,12 @@ pub struct ContractWhaleIntelligenceResponse {
     pub trade_ideas: Vec<ContractWhaleTradeIdea>,
     #[serde(default)]
     pub risk_context: ContractWhaleRiskContext,
+    #[serde(default)]
+    pub strategy_status: String,
+    #[serde(default)]
+    pub strategy_production_ready: bool,
+    #[serde(default)]
+    pub strategy_gate_reason: String,
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]

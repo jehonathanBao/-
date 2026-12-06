@@ -1,32 +1,43 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { evaluateDiscordAlertGate } from "../api/alertGate.js";
 import { pushDiscordAlert, sendDiscordTestMessage } from "../api/discord.js";
-import { fetchSignalsSnapshot, mapInboxItemToSignal, runtimeFromPayload } from "../api/signals.js";
-import BinanceAltContractMonitor from "../components/BinanceAltContractMonitor.jsx";
-import ContractWhaleMonitor from "../components/ContractWhaleMonitor.jsx";
+import { deliveryFromPayload, fetchSignalsSnapshot, mapInboxItemToSignal, runtimeFromPayload } from "../api/signals.js";
 import Header from "../components/Header.jsx";
-import LiquidationCascadeDashboard from "../components/LiquidationCascadeDashboard.jsx";
-import NewTokenWatch from "../components/NewTokenWatch.jsx";
 import PushLog from "../components/PushLog.jsx";
 import RiskCard from "../components/RiskCard.jsx";
-import RiskCharts from "../components/RiskCharts.jsx";
 import RiskSystemSummaryCards from "../components/RiskSystemSummaryCards.jsx";
 import RuleStatus from "../components/RuleStatus.jsx";
 import ScanLogPanel from "../components/ScanLogPanel.jsx";
 import Sidebar from "../components/Sidebar.jsx";
 import SignalDetail from "../components/SignalDetail.jsx";
 import SignalTable from "../components/SignalTable.jsx";
-import SpotWhaleMonitor from "../components/SpotWhaleMonitor.jsx";
-import UsageGuide from "../components/UsageGuide.jsx";
+import ToxicDeliveryNotice from "../components/ToxicDeliveryNotice.jsx";
 import WorkspacePageHeader from "../components/WorkspacePageHeader.jsx";
 import { useReconnectingWebSocket } from "../hooks/useReconnectingWebSocket.js";
 import { useSignalsStore } from "../store/signalsStore.js";
+
+const AltAnomalyMonitor = lazy(() => import("../components/AltAnomalyMonitor.jsx"));
+const ContractWhaleMonitor = lazy(() => import("../components/ContractWhaleMonitor.jsx"));
+const LiquidationCascadeDashboard = lazy(() => import("../components/LiquidationCascadeDashboard.jsx"));
+const MonitorFlowDashboard = lazy(() => import("../components/MonitorFlowDashboard.jsx"));
+const NewTokenWatch = lazy(() => import("../components/NewTokenWatch.jsx"));
+const RiskCharts = lazy(() => import("../components/RiskCharts.jsx"));
+const SpotWhaleMonitor = lazy(() => import("../components/SpotWhaleMonitor.jsx"));
+const UsageGuide = lazy(() => import("../components/UsageGuide.jsx"));
 
 const CLEAR_CACHE_CONFIRM =
   "确认清除当前页面缓存的有毒订单候选信号？操作仅清空前端页面展示，不会删除后端数据。";
 const DISCORD_PUSH_CONFIRM =
   "确认推送该高风险候选信号到 Discord？\n该操作会真实发送到告警频道。";
+
+const WORKSPACE_HEADINGS = {
+  "/signals": { eyebrow: "SIGNAL INTELLIGENCE", title: "信号研判", description: "按风险与证据审阅候选信号，保留原始告警口径。" },
+  "/history": { eyebrow: "EVENT ARCHIVE", title: "事件档案", description: "回看已加载的历史候选、处理状态与推送记录。" },
+  "/rules": { eyebrow: "ALERT POLICY", title: "告警规则", description: "检查当前信号分级与通知门槛，不改变运行策略。" },
+  "/discord": { eyebrow: "DELIVERY WORKSPACE", title: "通知工作区", description: "查看通知连接、推送记录与候选预览。" },
+  "/settings": { eyebrow: "SYSTEM WORKSPACE", title: "系统工作区", description: "查看运行边界与系统状态，监控与交易执行保持分离。" },
+};
 
 export default function Dashboard() {
   const location = useLocation();
@@ -72,15 +83,26 @@ export default function Dashboard() {
   const [pendingPushIds, setPendingPushIds] = useState(() => new Set());
   const pendingPushIdsRef = useRef(new Set());
   const signalWsRuntimeUnavailableRef = useRef(false);
+  const signalWsDeliverySeenRef = useRef(false);
   const [testPushPending, setTestPushPending] = useState(false);
+  const [deliveryStatus, setDeliveryStatus] = useState(null);
 
   useEffect(() => {
+    if (!signalWsEnabled) {
+      // Isolated pages (Binance/contract/spot/etc.) do not render the signal
+      // inbox. Avoid blocking their first paint on an unrelated snapshot.
+      setRuntimeBoundary(runtimeFromPayload(null));
+      setDeliveryStatus(null);
+      signalWsDeliverySeenRef.current = false;
+      return undefined;
+    }
+    let cancelled = false;
     fetchSignalsSnapshot().then((snapshot) => {
-      if (!signalWsEnabled) {
-        setRuntimeBoundary(snapshot.runtime);
+      if (cancelled) {
         return;
       }
       applySignalsSnapshot(snapshot);
+      if (!signalWsDeliverySeenRef.current) setDeliveryStatus(snapshot.delivery ?? null);
       if (signalWsRuntimeUnavailableRef.current) {
         setRuntimeBoundary(runtimeFromPayload(null));
       }
@@ -91,12 +113,17 @@ export default function Dashboard() {
         setSelectedSignal(firstHighRisk);
       }
     });
+    return () => {
+      cancelled = true;
+    };
   }, [applySignalsSnapshot, setRuntimeBoundary, setSelectedSignal, signalWsEnabled]);
 
   const handleSignalWsMessage = useCallback(
     (event) => {
       try {
         const payload = JSON.parse(event.data);
+        signalWsDeliverySeenRef.current = true;
+        setDeliveryStatus(deliveryFromPayload(payload));
         const frameRuntime = runtimeFromPayload(payload);
         signalWsRuntimeUnavailableRef.current = frameRuntime.phase !== "confirmed";
         setRuntimeBoundary(frameRuntime);
@@ -106,6 +133,7 @@ export default function Dashboard() {
           setSignals(items.map((item) => ({ ...mapInboxItemToSignal(item), runtimeBoundary: frameRuntime })));
         }
       } catch {
+        setDeliveryStatus(null);
         signalWsRuntimeUnavailableRef.current = true;
         setRuntimeBoundary(runtimeFromPayload(null));
       }
@@ -125,6 +153,7 @@ export default function Dashboard() {
       return;
     }
     signalWsRuntimeUnavailableRef.current = true;
+    setDeliveryStatus(null);
     setRuntimeBoundary(runtimeFromPayload(null));
   }, [setRuntimeBoundary, signalWsEnabled, wsStatus]);
 
@@ -302,10 +331,10 @@ export default function Dashboard() {
 
   return (
     <div
-      className={`workspace-shell flex min-h-screen flex-col lg:flex-row ${isContractWhaleView ? "contract-workspace-shell" : ""}`}
+      className={`workspace-shell control-room-shell ${isContractWhaleView ? "contract-workspace-shell" : ""}`}
       data-testid="workspace-shell"
     >
-      <Sidebar runtimeBoundary={runtimeBoundary} />
+      <Sidebar runtimeBoundary={runtimeBoundary} showRuntimeBoundary={!isAltContractView} />
       <main
         className={[
           "workspace-main w-full min-w-0 flex-1",
@@ -313,13 +342,16 @@ export default function Dashboard() {
           isContractWhaleView ? "contract-workspace-main" : "",
         ].filter(Boolean).join(" ")}
         data-testid="workspace-main"
+        id="workspace-main"
+        tabIndex={-1}
       >
         {isContractWhaleView ? (
-          <ContractWhalePage symbol={mainstreamSymbol} />
+          <Suspense fallback={<WorkspaceLoading />}><ContractWhalePage symbol={mainstreamSymbol} /></Suspense>
         ) : (
           <>
-            <Header discordConnected={discordConnected} highUnhandledCount={highUnhandledCount} runtimeBoundary={runtimeBoundary} />
+            {!isAltContractView ? <Header discordConnected={discordConnected} highUnhandledCount={highUnhandledCount} runtimeBoundary={runtimeBoundary} /> : null}
             <div className="workspace-content">
+              <Suspense fallback={<WorkspaceLoading />}>
               {isLiquidationCascadeView ? (
                 <LiquidationCascadePage />
               ) : isSpotWhaleView ? (
@@ -330,8 +362,19 @@ export default function Dashboard() {
                 <NewTokenWatchPage />
               ) : isUsageGuideView ? (
                 <UsageGuidePage />
+              ) : viewMode === "monitor-flow" ? (
+                <MonitorFlowDashboard
+                  discordConnected={discordConnected}
+                  rawInboxSignals={rawInboxSignals}
+                  runtimeBoundary={runtimeBoundary}
+                  signalsError={signalsRequest.phase === "error" ? signalsRequest.errorCode || "UNKNOWN" : null}
+                  wsStatus={wsStatus}
+                />
               ) : (
                 <>
+                  {WORKSPACE_HEADINGS[location.pathname] ? (
+                    <WorkspacePageHeader {...WORKSPACE_HEADINGS[location.pathname]} />
+                  ) : null}
                   {signalsRequest.phase === "error" ? (
                     <div className="mb-5 rounded-xl border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-sm text-amber-100" role="status">
                       信号快照刷新失败（{signalsRequest.errorCode || "UNKNOWN"}）；已保留此前候选，运行边界视为未知，推送已关闭。
@@ -360,7 +403,9 @@ export default function Dashboard() {
                     </div>
                   ) : null}
 
-                  {viewMode === "dashboard" ? <ContractWhaleMonitor /> : null}
+                  <ToxicDeliveryNotice delivery={deliveryStatus} wsStatus={wsStatus} />
+
+                  {viewMode === "dashboard" ? <Suspense fallback={<WorkspaceLoading />}><ContractWhaleMonitor /></Suspense> : null}
                   {viewMode === "dashboard" ? <RiskSystemSummaryCards signal={focusedScoreSignal} /> : null}
 
                   <section className="mb-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -418,18 +463,23 @@ export default function Dashboard() {
                       <ScanLogPanel />
                     </div>
                     <div className="space-y-5">
-                      <RiskCharts signals={rawInboxSignals} />
+                      <Suspense fallback={<WorkspaceLoading />}><RiskCharts signals={rawInboxSignals} /></Suspense>
                       <PushLog logs={pushLogs} />
                     </div>
                   </div>
                 </>
               )}
+              </Suspense>
             </div>
           </>
         )}
       </main>
     </div>
   );
+}
+
+function WorkspaceLoading() {
+  return <div className="market-source-note" role="status">正在加载当前工作区…</div>;
 }
 
 export function countUnhandledHighRisk(signals) {
@@ -500,12 +550,12 @@ function AltContractPage() {
   return (
     <>
       <WorkspacePageHeader
-        badge="只读提醒 · 不下单 · dry-run Discord"
-        description="独立于 BTC/ETH CWM，只看 Binance USDT 永续山寨合约异常成交、OI、价格响应与清算上下文。"
+        badge="只读公共行情 · 不下单"
+        description="早期异动先展示，强异常再确认。观察成交、价格响应与真实周期持仓变化；通知状态以服务回执为准。"
         eyebrow="Binance Alt Contract Anomaly"
         title="山寨合约异常监控"
       />
-      <BinanceAltContractMonitor />
+      <AltAnomalyMonitor />
     </>
   );
 }
@@ -616,6 +666,7 @@ function filterLabel(activeRiskFilter, viewMode) {
 }
 
 function viewModeFromPath(pathname) {
+  if (pathname === "/dashboard") return "monitor-flow";
   if (pathname === "/contract-whale" || pathname.startsWith("/contract-whale/")) return "contract-whale";
   if (pathname === "/liquidation-cascade") return "liquidation-cascade";
   if (pathname === "/alt-contract-monitor") return "alt-contract-monitor";

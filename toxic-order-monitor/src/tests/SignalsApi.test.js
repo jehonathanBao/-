@@ -1,7 +1,15 @@
 import axios from "axios";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { evaluateDiscordAlertGate } from "../api/alertGate.js";
-import { fetchSignals, fetchSignalsSnapshot, mapInboxItemToSignal, runtimeFromPayload } from "../api/signals.js";
+import { deliveryFromPayload, fetchSignals, fetchSignalsSnapshot, mapInboxItemToSignal, runtimeFromPayload } from "../api/signals.js";
+
+it("delivery status preserves unknown and rejects invalid counts", () => {
+  expect(deliveryFromPayload({})).toBeNull();
+  expect(deliveryFromPayload({ delivery: { mode: "guarded", status: "blocked", quarantinedUncertainCount: 3 } }))
+    .toEqual({ mode: "guarded", status: "blocked", quarantinedUncertainCount: 3 });
+  expect(deliveryFromPayload({ delivery: { mode: "guarded", status: "ready", quarantinedUncertainCount: -1 } }).quarantinedUncertainCount).toBeNull();
+  expect(deliveryFromPayload({ delivery: { mode: "guarded", status: "unexpected", quarantinedUncertainCount: 0 } })).toBeNull();
+});
 
 vi.mock("axios", () => ({
   default: {
@@ -854,6 +862,13 @@ describe("signals api mapping", () => {
 
     expect(signals.length).toBeGreaterThan(0);
     expect(signals.every((signal) => signal.isLive === false)).toBe(true);
+  });
+
+  it("never substitutes demo data in a production build", async () => {
+    vi.stubEnv("DEV", false);
+    vi.stubEnv("VITE_USE_DEMO_SIGNALS", "true");
+    axios.get.mockResolvedValueOnce({ data: { items: [] } });
+    expect(await fetchSignals()).toEqual([]);
   });
 });
 

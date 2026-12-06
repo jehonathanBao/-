@@ -25,18 +25,18 @@ pub fn aggregate_1s_buckets(trades: &[ContractTrade]) -> Vec<ContractFlowBucket>
     // avoiding per-trade lock/clone overhead, this prevents a single bucket
     // batch from mixing source roles if configuration changes mid-aggregation.
     let config = contract_whale_runtime_config();
-    let mut buckets: BTreeMap<(i64, String, String), ContractFlowBucket> = BTreeMap::new();
+    let mut buckets: BTreeMap<(i64, &str, &str), ContractFlowBucket> = BTreeMap::new();
     for trade in trades {
         let ts_bucket = trade.ts - (trade.ts % 1000);
-        let exchange = trade.exchange.as_key().to_string();
-        let key = (ts_bucket, exchange.clone(), trade.symbol.clone());
+        let exchange = trade.exchange.as_key();
+        let key = (ts_bucket, exchange, trade.symbol.as_str());
         let source_role = config
-            .exchange_platform(&exchange)
+            .exchange_platform(exchange)
             .map(|platform| platform.market_role(ContractWhaleMarketType::Perp))
             .unwrap_or_default();
         let bucket = buckets.entry(key).or_insert_with(|| ContractFlowBucket {
             ts_bucket,
-            exchange,
+            exchange: exchange.to_string(),
             symbol: trade.symbol.clone(),
             market_type: ContractWhaleMarketType::Perp,
             source_role,
@@ -137,6 +137,7 @@ pub fn rolling_window_stats_with_config(
     for bucket in buckets {
         if !bucket.symbol.eq_ignore_ascii_case(symbol)
             || bucket.ts_bucket < start_ts
+            || bucket.ts_bucket > now_ts
             || !config.exchange_enabled(&bucket.exchange)
         {
             continue;
@@ -250,7 +251,7 @@ pub fn rolling_window_stats_with_config(
     })
 }
 
-fn micro_volatility_from_buckets(
+pub(crate) fn micro_volatility_from_buckets(
     buckets: &[ContractFlowBucket],
     symbol: &str,
     now_ts: i64,
@@ -350,6 +351,7 @@ pub fn liquidation_context_for_window(
     for bucket in buckets {
         if !bucket.symbol.eq_ignore_ascii_case(symbol)
             || bucket.ts_bucket < start_ts
+            || bucket.ts_bucket > now_ts
             || !config.exchange_enabled(&bucket.exchange)
         {
             continue;

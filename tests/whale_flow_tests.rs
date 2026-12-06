@@ -377,6 +377,7 @@ fn sample_quality_snapshot() -> MarketDataQualitySnapshot {
         event_bus_dropped_events: 1,
         event_bus_send_errors: 1,
         flow_window_lagged_events: 3,
+        flow_window_last_lagged_at_ms: None,
         markout_lagged_events: 0,
         vpin_lagged_events: 0,
         last_lagged_at_ms: Some(4_000),

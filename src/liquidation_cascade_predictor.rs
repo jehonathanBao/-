@@ -32,6 +32,7 @@ pub enum CascadeStatus {
     Warning,
     Imminent,
     Active,
+    Unknown,
 }
 
 impl CascadeStatus {
@@ -41,6 +42,7 @@ impl CascadeStatus {
             Self::Warning => "WARNING",
             Self::Imminent => "IMMINENT",
             Self::Active => "ACTIVE",
+            Self::Unknown => "UNKNOWN",
         }
     }
 }
@@ -61,6 +63,11 @@ pub struct LcpInput {
     pub liquidity_gap_below: f64,
     pub liquidity_gap_above: f64,
     pub liquidation_spike: f64,
+    /// Runtime has no volume baseline or measured price-depth gap. Direct callers may provide these inputs.
+    pub volume_spike_available: bool,
+    pub liquidity_gap_available: bool,
+    pub bid_depth_withdrawal: Option<f64>,
+    pub ask_depth_withdrawal: Option<f64>,
 }
 
 impl Default for LcpInput {
@@ -79,6 +86,10 @@ impl Default for LcpInput {
             liquidity_gap_below: 0.0,
             liquidity_gap_above: 0.0,
             liquidation_spike: 0.0,
+            volume_spike_available: false,
+            liquidity_gap_available: false,
+            bid_depth_withdrawal: None,
+            ask_depth_withdrawal: None,
         }
     }
 }
@@ -87,7 +98,7 @@ impl Default for LcpInput {
 #[serde(rename_all = "camelCase")]
 pub struct LcpComponents {
     pub leverage_concentration: f64,
-    pub liquidity_gap: f64,
+    pub liquidity_gap: Option<f64>,
     pub funding_stress: f64,
     pub trigger_proximity: f64,
     pub oi_stress: f64,
@@ -106,16 +117,28 @@ pub struct LcpPriceZone {
 #[serde(rename_all = "camelCase")]
 pub struct LcpCascadeResponse {
     pub symbol: String,
+    #[serde(rename = "cascadePressureScore", alias = "cascadeProbability")]
     pub cascade_probability: f64,
     pub status: CascadeStatus,
     pub direction: CascadeDirection,
-    pub estimated_move: String,
-    pub time_window: String,
+    pub estimated_move: Option<String>,
+    pub time_window: Option<String>,
     pub risk_zone: Option<[f64; 2]>,
     pub signals: Vec<String>,
     pub components: LcpComponents,
+    pub feature_basis: LcpFeatureBasis,
+    pub forecast_supported: bool,
+    pub score_basis: String,
     pub read_only: bool,
     pub runtime_modified: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LcpFeatureBasis {
+    pub volume_spike: String,
+    pub liquidity_gap: String,
+    pub depth_withdrawal: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -142,8 +165,11 @@ pub struct LcpLeverageMapResponse {
 #[serde(rename_all = "camelCase")]
 pub struct LcpLiquidityGapResponse {
     pub symbol: String,
-    pub below_price: f64,
-    pub above_price: f64,
+    pub below_price: Option<f64>,
+    pub above_price: Option<f64>,
+    pub bid_depth_withdrawal: Option<f64>,
+    pub ask_depth_withdrawal: Option<f64>,
+    pub feature_basis: String,
     pub dominant_gap: CascadeDirection,
     pub signals: Vec<String>,
     pub read_only: bool,
@@ -179,32 +205,68 @@ pub fn analyze_liquidation_cascade(input: &LcpInput) -> LcpCascadeResponse {
             + trigger_proximity * 0.20)
             .clamp(0.0, 1.0),
     );
-    let status = cascade_status(probability, trigger_proximity, input.liquidation_spike);
+    let status = if input.volume_spike_available && input.liquidity_gap_available {
+        cascade_status(probability, trigger_proximity, input.liquidation_spike)
+    } else {
+        CascadeStatus::Unknown
+    };
     let risk_zone = selected_cluster_price(input, direction).map(price_zone_for_cluster);
-    let signals = cascade_signals(
+    let mut signals = cascade_signals(
         leverage_concentration,
         liquidity_gap,
         funding_stress,
         trigger_proximity,
         input.liquidation_spike,
     );
+    if !input.volume_spike_available || !input.liquidity_gap_available {
+        signals.retain(|signal| {
+            signal != "CASCADE_RISK_LOW" && signal != "LIQUIDITY_VOID" && signal != "TRIGGER_HIT"
+        });
+        signals.push("FEATURE_BASELINE_UNAVAILABLE".into());
+    }
 
     LcpCascadeResponse {
         symbol: input.symbol.clone(),
         cascade_probability: probability,
         status,
         direction,
-        estimated_move: estimated_move(probability),
-        time_window: time_window(status),
+        estimated_move: None,
+        time_window: None,
         risk_zone,
         signals,
         components: LcpComponents {
             leverage_concentration: round4(leverage_concentration),
-            liquidity_gap: round4(liquidity_gap),
+            liquidity_gap: input
+                .liquidity_gap_available
+                .then_some(round4(liquidity_gap)),
             funding_stress: round4(funding_stress),
             trigger_proximity: round4(trigger_proximity),
             oi_stress: round4(oi_stress),
         },
+        feature_basis: LcpFeatureBasis {
+            volume_spike: if input.volume_spike_available {
+                "provided"
+            } else {
+                "unavailable"
+            }
+            .into(),
+            liquidity_gap: if input.liquidity_gap_available {
+                "provided"
+            } else {
+                "unavailable"
+            }
+            .into(),
+            depth_withdrawal: if input.bid_depth_withdrawal.is_some()
+                || input.ask_depth_withdrawal.is_some()
+            {
+                "observed_withdrawal"
+            } else {
+                "unavailable"
+            }
+            .into(),
+        },
+        forecast_supported: false,
+        score_basis: "uncalibrated_heuristic".into(),
         read_only: true,
         runtime_modified: false,
     }
@@ -246,7 +308,9 @@ pub fn leverage_map_from_liquidation_state(
 }
 
 pub fn liquidity_gap_from_input(input: &LcpInput) -> LcpLiquidityGapResponse {
-    let dominant_gap = if input.liquidity_gap_below > input.liquidity_gap_above + 0.05 {
+    let dominant_gap = if !input.liquidity_gap_available {
+        CascadeDirection::Neutral
+    } else if input.liquidity_gap_below > input.liquidity_gap_above + 0.05 {
         CascadeDirection::Down
     } else if input.liquidity_gap_above > input.liquidity_gap_below + 0.05 {
         CascadeDirection::Up
@@ -254,20 +318,39 @@ pub fn liquidity_gap_from_input(input: &LcpInput) -> LcpLiquidityGapResponse {
         CascadeDirection::Neutral
     };
     let mut signals = Vec::new();
-    if input.liquidity_gap_below >= 0.55 {
+    if input.liquidity_gap_available && input.liquidity_gap_below >= 0.55 {
         signals.push("LIQUIDITY_VOID_BELOW".to_string());
     }
-    if input.liquidity_gap_above >= 0.55 {
+    if input.liquidity_gap_available && input.liquidity_gap_above >= 0.55 {
         signals.push("LIQUIDITY_VOID_ABOVE".to_string());
     }
     if signals.is_empty() {
-        signals.push("LIQUIDITY_NORMAL".to_string());
+        signals.push(
+            if input.liquidity_gap_available {
+                "LIQUIDITY_NORMAL"
+            } else {
+                "LIQUIDITY_GAP_UNAVAILABLE"
+            }
+            .to_string(),
+        );
     }
 
     LcpLiquidityGapResponse {
         symbol: input.symbol.clone(),
-        below_price: round4(input.liquidity_gap_below.clamp(0.0, 1.0)),
-        above_price: round4(input.liquidity_gap_above.clamp(0.0, 1.0)),
+        below_price: input
+            .liquidity_gap_available
+            .then_some(round4(input.liquidity_gap_below.clamp(0.0, 1.0))),
+        above_price: input
+            .liquidity_gap_available
+            .then_some(round4(input.liquidity_gap_above.clamp(0.0, 1.0))),
+        bid_depth_withdrawal: input.bid_depth_withdrawal,
+        ask_depth_withdrawal: input.ask_depth_withdrawal,
+        feature_basis: if input.liquidity_gap_available {
+            "provided"
+        } else {
+            "unavailable"
+        }
+        .into(),
         dominant_gap,
         signals,
         read_only: true,
@@ -284,11 +367,6 @@ pub fn input_from_runtime_state(
 ) -> LcpInput {
     let selected_window = select_flow_window(flow_state);
     let flow_price = selected_window.and_then(|window| window.mid_end.or(window.mid_start));
-    let (buy_volume_spike, sell_volume_spike) =
-        selected_window.map(flow_side_ratios).unwrap_or((0.0, 0.0));
-    let (liquidity_gap_below, liquidity_gap_above) = selected_window
-        .map(liquidity_gaps_from_window)
-        .unwrap_or((0.0, 0.0));
 
     let long_cluster = strongest_cluster(liquidation_state, LiquidationClusterSide::LongBelow);
     let short_cluster = strongest_cluster(liquidation_state, LiquidationClusterSide::ShortAbove);
@@ -334,11 +412,15 @@ pub fn input_from_runtime_state(
         }),
         oi_change_pct,
         funding_rate,
-        sell_volume_spike,
-        buy_volume_spike,
-        liquidity_gap_below,
-        liquidity_gap_above,
+        sell_volume_spike: 0.0,
+        buy_volume_spike: 0.0,
+        liquidity_gap_below: 0.0,
+        liquidity_gap_above: 0.0,
         liquidation_spike: liquidation_state.metrics.liq_hunt_pressure.clamp(0.0, 1.0),
+        volume_spike_available: false,
+        liquidity_gap_available: false,
+        bid_depth_withdrawal: None,
+        ask_depth_withdrawal: None,
     }
 }
 
@@ -458,27 +540,6 @@ fn cascade_signals(
     signals
 }
 
-fn estimated_move(probability: f64) -> String {
-    if probability >= 0.75 {
-        "2.5% - 5%".to_string()
-    } else if probability >= 0.60 {
-        "1% - 2.5%".to_string()
-    } else if probability >= 0.40 {
-        "0.5% - 1%".to_string()
-    } else {
-        "< 0.5%".to_string()
-    }
-}
-
-fn time_window(status: CascadeStatus) -> String {
-    match status {
-        CascadeStatus::Active => "now - 5m".to_string(),
-        CascadeStatus::Imminent => "5m - 30m".to_string(),
-        CascadeStatus::Warning => "15m - 60m".to_string(),
-        CascadeStatus::Calm => "no active cascade window".to_string(),
-    }
-}
-
 fn leverage_level_from_cluster(cluster: &EstimatedLiquidationCluster) -> LcpLeverageLevel {
     LcpLeverageLevel {
         price: round2(cluster.price),
@@ -504,27 +565,6 @@ fn select_flow_window(flow_state: &FlowState) -> Option<&FlowWindow> {
                 .values()
                 .max_by_key(|window| window.window_ms)
         })
-}
-
-fn flow_side_ratios(window: &FlowWindow) -> (f64, f64) {
-    let total = window.aggressive_buy_btc + window.aggressive_sell_btc;
-    if total <= f64::EPSILON {
-        return (0.0, 0.0);
-    }
-    (
-        (window.aggressive_buy_btc / total).clamp(0.0, 1.0),
-        (window.aggressive_sell_btc / total).clamp(0.0, 1.0),
-    )
-}
-
-fn liquidity_gaps_from_window(window: &FlowWindow) -> (f64, f64) {
-    let imbalance = window
-        .imbalance_10bps_median
-        .unwrap_or(0.0)
-        .clamp(-1.0, 1.0);
-    let below_gap = (-imbalance).max(0.0);
-    let above_gap = imbalance.max(0.0);
-    (below_gap, above_gap)
 }
 
 fn strongest_cluster(

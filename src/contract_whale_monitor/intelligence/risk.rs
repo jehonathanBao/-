@@ -48,7 +48,10 @@ pub fn build_risk_context(
     };
 
     let summary = if fake_breakout_risk == "HIGH" {
-        "当前存在较强假突破风险，交易参考需要让位于风险抑制。".to_string()
+        // Legacy key retains its conservative gate; observed suppression does
+        // not establish an actual structural break and reentry.
+        "当前观察到较强上行压制或价格跟随不足，保留保守风险抑制；尚未确认结构突破后回落。"
+            .to_string()
     } else if !no_trade_zones.is_empty() {
         "当前结构存在 chop / 低响应区，先参考 no-trade 范围。".to_string()
     } else {

@@ -1,0 +1,9 @@
+html, body, #layout, #app { height: 100%; width: 100%; margin: 0; }
+#layout { display: block; }
+#wl-panel { display: none; }
+
+/* Zag re-projects positioner.style on hover and removes the z-index set by its
+   popper. Keep the isolated menu layer above the plot throughout the gesture. */
+.vela-ui-layer[data-scope="menu"][data-part="positioner"] {
+  z-index: var(--vela-z-menu, 50);
+}

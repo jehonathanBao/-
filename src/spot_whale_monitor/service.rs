@@ -41,12 +41,14 @@ pub struct SpotWhaleService {
     store: Option<SqliteStore>,
     state: Arc<RwLock<SpotWhaleState>>,
     tasks: Arc<RwLock<Vec<JoinHandle<()>>>>,
+    #[cfg(test)]
+    notification_admissions: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 #[derive(Debug)]
 struct SpotWhaleState {
     trades: VecDeque<SpotTrade>,
-    seen_trade_ids: BTreeMap<String, i64>,
+    seen_trade_ids: super::trade_dedupe::SpotTradeDeduper,
     signals: VecDeque<SpotWhaleSignal>,
     seen_signal_ids: BTreeSet<String>,
     exchanges: BTreeMap<String, SpotExchangeStatus>,
@@ -101,7 +103,7 @@ impl SpotWhaleService {
             store,
             state: Arc::new(RwLock::new(SpotWhaleState {
                 trades: VecDeque::new(),
-                seen_trade_ids: BTreeMap::new(),
+                seen_trade_ids: Default::default(),
                 signals: restored.signals,
                 seen_signal_ids: restored.seen_signal_ids,
                 exchanges,
@@ -110,6 +112,8 @@ impl SpotWhaleService {
                 last_discord_sent_at: restored.last_discord_sent_at,
             })),
             tasks: Arc::new(RwLock::new(Vec::new())),
+            #[cfg(test)]
+            notification_admissions: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
     }
 
@@ -152,7 +156,7 @@ impl SpotWhaleService {
                 ))
                 .await;
                 loop {
-                    service.run_retention_once(now_ms());
+                    service.run_retention_async(now_ms()).await;
                     tokio::time::sleep(std::time::Duration::from_secs(
                         retention.interval_seconds.max(1) as u64,
                     ))
@@ -172,14 +176,100 @@ impl SpotWhaleService {
         self.set_exchange_status(SpotExchange::Bitfinex, "disconnected", false, None);
     }
 
-    pub fn ingest_live_trade(&self, trade: SpotTrade) {
-        let signals = self.ingest_trade(trade);
-        for signal in signals {
-            self.spawn_discord_notification(signal);
+    /// Public-market evidence as of an event, independent of the spot whale threshold.
+    pub(crate) fn contract_flow_context(
+        &self,
+        symbol: &str,
+        at: i64,
+        window_sec: u64,
+    ) -> crate::contract_whale_monitor::types::ContractWhaleSpotConfirmationContext {
+        use crate::contract_whale_monitor::types::ContractWhaleSpotConfirmationContext as Context;
+        if !self.enabled || !spot_whale_runtime_config().exchanges.binance_enabled {
+            return Context {
+                status: "disabled".into(),
+                ..Context::default()
+            };
+        }
+        let from = at.saturating_sub(window_sec.clamp(5, 3600) as i64 * 1000);
+        let state = self.state.read();
+        let mut buy = 0.0;
+        let mut sell = 0.0;
+        let mut latest = None;
+        let mut count = 0;
+        for trade in state.trades.iter().filter(|trade| {
+            trade.exchange == SpotExchange::Binance
+                && trade.symbol.eq_ignore_ascii_case(symbol)
+                && trade.ts > from
+                && trade.ts <= at
+                && trade.qty_base.is_finite()
+                && trade.qty_base > 0.0
+        }) {
+            match trade.side {
+                SpotTradeSide::Buy => buy += trade.qty_base,
+                SpotTradeSide::Sell => sell += trade.qty_base,
+            }
+            count += 1;
+            latest = Some(latest.unwrap_or(trade.ts).max(trade.ts));
+        }
+        if count < 3 || latest.is_none_or(|ts| at.saturating_sub(ts) > 5000) {
+            return Context {
+                status: "no_spot_sample".into(),
+                confirmation_type: "unavailable".into(),
+                ..Context::default()
+            };
+        }
+        let total = buy + sell;
+        let net = buy - sell;
+        let dominance = net.abs() / total;
+        Context {
+            status: "available".into(),
+            confirmation_type: "spot_context_only".into(),
+            direction: if dominance < 0.10 {
+                "neutral"
+            } else if net > 0.0 {
+                "buy"
+            } else {
+                "sell"
+            }
+            .into(),
+            score: (dominance * 75.0).round().clamp(0.0, 75.0) as u8,
+            latest_signal_at: latest,
+            signal_type: Some("binance_spot_public_flow".into()),
+            total_volume_btc: Some(total),
+            net_volume_btc: Some(net),
+            dominance: Some(dominance),
+            final_result: Some(
+                "Event-time public spot flow; not actor identity or probability".into(),
+            ),
+            ..Context::default()
         }
     }
 
+    pub async fn ingest_live_trade(&self, trade: SpotTrade) {
+        let signals = self.ingest_trade_inner(trade, false);
+        if signals.is_empty() {
+            return;
+        }
+        let service = self.clone();
+        // No await between acceptance/dedupe and submission. The worker owns
+        // the complete original persistence -> notification-admission tail,
+        // even if the collector is cancelled while waiting for SQLite.
+        let result = tokio::task::spawn_blocking(move || {
+            for signal in signals {
+                service.persist_signal(&signal);
+                service.spawn_discord_notification(signal);
+            }
+        }).await;
+        // A panic used to terminate the collector, rather than reconnect or
+        // replay an accepted trade. Never render the worker's panic payload.
+        if result.is_err() { panic!("spot_live_persistence_worker_failed"); }
+    }
+
     pub fn ingest_trade(&self, trade: SpotTrade) -> Vec<SpotWhaleSignal> {
+        self.ingest_trade_inner(trade, true)
+    }
+
+    fn ingest_trade_inner(&self, trade: SpotTrade, persist: bool) -> Vec<SpotWhaleSignal> {
         if !self.enabled || !spot_whale_runtime_config().symbol_enabled(&trade.symbol) {
             return Vec::new();
         }
@@ -196,14 +286,10 @@ impl SpotWhaleService {
         });
         {
             let mut state = self.state.write();
-            if let Some(key) = trade_key.as_deref() {
-                if state.seen_trade_ids.contains_key(key) {
-                    return Vec::new();
-                }
-                state.seen_trade_ids.insert(key.to_string(), trade.ts);
+            if !state.seen_trade_ids.admit(trade_key.as_deref(), trade.ts,
+                || now_ms().saturating_sub(TRADE_RETENTION_MS)) {
+                return Vec::new();
             }
-            let cutoff = now_ms().saturating_sub(TRADE_RETENTION_MS);
-            state.seen_trade_ids.retain(|_, ts| *ts >= cutoff);
         }
         self.mark_trade(trade.exchange, &trade.symbol, trade.ts);
         {
@@ -232,7 +318,7 @@ impl SpotWhaleService {
         let Some(best) = candidates.into_iter().next() else {
             return Vec::new();
         };
-        if self.insert_signal(best.clone()) {
+        if self.insert_signal(best.clone(), persist) {
             vec![best]
         } else {
             Vec::new()
@@ -536,7 +622,7 @@ impl SpotWhaleService {
         })
     }
 
-    fn insert_signal(&self, signal: SpotWhaleSignal) -> bool {
+    fn insert_signal(&self, signal: SpotWhaleSignal, persist: bool) -> bool {
         let duplicate_window_ms = spot_whale_runtime_config().performance.duplicate_window_ms;
         let mut state = self.state.write();
         if state.seen_signal_ids.contains(&signal.id)
@@ -552,7 +638,7 @@ impl SpotWhaleService {
             }
         }
         drop(state);
-        self.persist_signal(&signal);
+        if persist { self.persist_signal(&signal); }
         true
     }
 
@@ -594,6 +680,14 @@ impl SpotWhaleService {
         );
     }
 
+    pub(crate) async fn run_retention_async(&self, now: i64) -> Option<usize> {
+        let service = self.clone();
+        match tokio::task::spawn_blocking(move || service.run_retention_once(now)).await {
+            Ok(value) => value,
+            Err(_) => panic!("spot_retention_worker_failed"),
+        }
+    }
+
     pub fn run_retention_once(&self, now: i64) -> Option<usize> {
         let store = self.store.as_ref()?;
         let retention = spot_whale_runtime_config().retention;
@@ -625,17 +719,35 @@ impl SpotWhaleService {
     }
 
     fn spawn_discord_notification(&self, signal: SpotWhaleSignal) {
+        #[cfg(test)]
+        self.notification_admissions.fetch_add(1, std::sync::atomic::Ordering::Release);
         let service = self.clone();
         let settings = SpotWhaleDiscordSettings::from_env(self.dry_run);
         tokio::spawn(async move {
             let outcome = notify_spot_whale_discord(&settings, &signal).await;
-            service.update_discord_outcome(
-                &signal.id,
+            service.update_discord_outcome_async(
+                signal.id,
                 outcome.sent,
                 outcome.sent_at_ms,
                 outcome.reason,
-            );
+            ).await;
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn notification_admissions_for_tests(&self) -> usize {
+        self.notification_admissions.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) async fn update_discord_outcome_async(
+        &self, signal_id: String, sent: bool, sent_at_ms: Option<i64>, reason: String,
+    ) {
+        let service = self.clone();
+        if tokio::task::spawn_blocking(move || {
+            service.update_discord_outcome(&signal_id, sent, sent_at_ms, reason);
+        }).await.is_err() {
+            panic!("spot_discord_outcome_worker_failed");
+        }
     }
 
     fn update_discord_outcome(

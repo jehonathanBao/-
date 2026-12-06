@@ -1,15 +1,27 @@
+import { useContext } from "react";
 import { RUNTIME_BOUNDARY_TTL_MS } from "../api/alertGate.js";
 import useRuntimeBoundaryClock from "../hooks/useRuntimeBoundaryClock.js";
+import { RuntimeBoundaryContext } from "../hooks/useRuntimeBoundary.js";
 
 const RUNTIME_BOUNDARY_MAX_FUTURE_SKEW_MS = 5_000;
 
 export default function RuntimeBoundaryBadge({ runtimeBoundary, showDetail = false }) {
-  const nowMs = useRuntimeBoundaryClock(runtimeBoundary);
-  const display = runtimeDisplay(runtimeBoundary, nowMs);
+  const shellBoundary = useContext(RuntimeBoundaryContext);
+  const nowMs = useRuntimeBoundaryClock([runtimeBoundary, shellBoundary]);
+  const signalDisplay = runtimeDisplay(runtimeBoundary, nowMs);
+  const shellDisplay = runtimeDisplay(shellBoundary, nowMs);
+  // Either source can reveal a conflict; diagnostics cannot renew signal authority.
+  const display = [signalDisplay, shellDisplay].find((item) => item.label === "RUNTIME CONFLICT")
+    ?? (runtimeBoundary?.phase === "confirmed" || !shellBoundary ? signalDisplay : shellDisplay);
+  const manualRestricted = signalDisplay.label !== "READ ONLY";
   return (
     <div data-testid="runtime-boundary-status">
       <span className={display.className}>{display.label}</span>
-      {showDetail ? <p className="mt-2 leading-4 text-slate-600">{display.detail}</p> : null}
+      {showDetail ? <p className="mt-2 leading-4 text-slate-600">
+        {display.detail}
+        {display.label === "READ ONLY" && manualRestricted ? " · 页面手动推送受限" : ""}
+        {" · 后台通知由服务端独立控制"}
+      </p> : null}
     </div>
   );
 }
@@ -18,7 +30,7 @@ export function runtimeDisplay(runtimeBoundary, now = Date.now()) {
   if (!runtimeBoundary || runtimeBoundary.phase !== "confirmed") {
     return {
       label: "RUNTIME UNKNOWN",
-      detail: "Runtime status unavailable · Push disabled",
+      detail: "页面状态未确认 · 页面手动推送受限",
       className: "inline-flex items-center gap-1.5 text-amber-300",
     };
   }
@@ -31,7 +43,7 @@ export function runtimeDisplay(runtimeBoundary, now = Date.now()) {
   if (!safe) {
     return {
       label: "RUNTIME CONFLICT",
-      detail: "Runtime boundary conflict · Push disabled",
+      detail: "运行边界冲突 · 页面手动推送受限",
       className: "inline-flex items-center gap-1.5 text-red-300",
     };
   }
@@ -46,13 +58,13 @@ export function runtimeDisplay(runtimeBoundary, now = Date.now()) {
   ) {
     return {
       label: "RUNTIME UNKNOWN",
-      detail: "Runtime status stale · Push disabled",
+      detail: "运行状态已过期 · 页面手动推送受限",
       className: "inline-flex items-center gap-1.5 text-amber-300",
     };
   }
   return {
     label: "READ ONLY",
-    detail: "Monitoring active · Execution disabled",
+    detail: "只读监控运行中 · 交易执行关闭",
     className: "inline-flex items-center gap-1.5 text-emerald-300",
   };
 }

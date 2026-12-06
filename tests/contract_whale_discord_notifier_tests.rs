@@ -1,4 +1,177 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+mod support;
+
+#[test]
+fn discord_card_explains_recorded_materiality_without_adding_fields() {
+    let mut signal = sample_medium_impact_signal("C", 100);
+    signal.discord_reason = "event_tape_visible".into();
+    signal.impact_reason_codes = vec!["c_below_percentile_floor".into()];
+    let mut json = serde_json::to_value(&signal).unwrap();
+    let mut evidence = serde_json::to_value(sample_v3_assessment(ContractEventImpactGrade::C).evidence).unwrap();
+    evidence["materialityPolicy"] = serde_json::json!({
+        "policyVersion": "symbol_materiality_v1", "symbol": "ETH", "totalNotionalUsd": 443_348_112.0,
+        "bMinEventNotionalUsd": 40_000_000.0, "aMinEventNotionalUsd": 120_000_000.0,
+        "sMinLiveLiquidationNotionalUsd": 250_000_000.0, "sMinUniqueTurnoverNotionalUsd": 800_000_000.0,
+        "nativeBtcFallback": false,
+    });
+    json["impactEvidence"] = evidence;
+    let signal = serde_json::from_value(json).unwrap();
+    let payload = build_contract_whale_discord_payload(&signal);
+    let fields = payload["embeds"][0]["fields"].as_array().unwrap();
+    assert_eq!(fields.len(), 25);
+    let state = fields.iter().find(|field| field["name"] == "评级状态").unwrap()["value"].as_str().unwrap();
+    assert!(state.contains("ETH 独立资金门槛"));
+    assert!(state.contains("B $40M / A $120M"));
+    assert!(state.contains("历史分位未达 B 级"));
+    assert!(!state.contains("资金量未达 B 级"));
+    assert!(state.chars().count() <= 1024);
+}
+
+#[test]
+fn btc_event_tape_rejects_legacy_letters_without_canonical_behavior() {
+    use btc_toxic_flow_monitor_rs::contract_whale_monitor::discord_notifier::evaluate_contract_whale_event_tape_gate;
+    let settings = live_settings_for_tests();
+    let cooldown = ContractWhaleDiscordCooldownStore::new();
+    for grade in ["B", "A", "S", "UNRATED"] {
+        let mut signal = sample_medium_impact_signal(grade, 100);
+        signal.id = format!("tape-{grade}");
+        signal.impact_grade_state = Some("provisional".into());
+        let decision = evaluate_contract_whale_event_tape_gate(
+            &settings,
+            &signal,
+            &cooldown,
+            signal.ts - 1,
+            signal.ts,
+        );
+        assert!(!decision.allowed, "{grade}: {}", decision.reason);
+        assert_eq!(decision.reason,"btc_behavior_not_confirmed");
+    }
+}
+
+#[test]
+fn event_tape_rejects_history_and_hidden_rows() {
+    use btc_toxic_flow_monitor_rs::contract_whale_monitor::discord_notifier::evaluate_contract_whale_event_tape_gate;
+    let settings = live_settings_for_tests();
+    let cooldown = ContractWhaleDiscordCooldownStore::new();
+    let signal = sample_s_signal();
+    assert_eq!(
+        evaluate_contract_whale_event_tape_gate(
+            &settings, &signal, &cooldown, signal.ts, signal.ts
+        )
+        .reason,
+        "cached_before_boot_display_only"
+    );
+    for case in 0..4 {
+        let mut hidden = signal.clone();
+        match case {
+            0 => hidden.event_quality.valid = false,
+            1 => hidden.price_deviation_filtered = true,
+            2 => {
+                hidden.total_volume_btc = 499.0;
+                hidden.event_lifecycle = Default::default();
+            }
+            _ => hidden.total_volume_btc = f64::NAN,
+        }
+        assert!(
+            !evaluate_contract_whale_event_tape_gate(
+                &settings,
+                &hidden,
+                &cooldown,
+                signal.ts - 1,
+                signal.ts
+            )
+            .allowed,
+            "case {case}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn event_tape_sustained_c_keeps_grade_status_and_dry_run_boundary() {
+    use btc_toxic_flow_monitor_rs::contract_whale_monitor::discord_notifier::{
+        evaluate_contract_whale_event_tape_gate, notify_contract_whale_event_tape,
+    };
+    let mut signal = sample_medium_impact_signal("C", 100);
+    signal.impact_grade_version = Some("cwm_impact_v3_5".into());
+    signal.impact_grade_state = Some("provisional".into());
+    signal.sustained_flow = Some(
+        serde_json::from_value(serde_json::json!({
+            "version":"sustained_public_flow_v2", "windowSec":300,
+            "observedBins":5,"expectedBins":5,"baselineBins":60,"coverage":1.0,
+            "alignedBinFraction":1.0,"netParticipation":0.5,"anomalyPercentile":99.0,
+            "status":"candidate","attribution":"persistent_buy_pressure_unattributed"
+        }))
+        .unwrap(),
+    );
+    signal.discord_reason = "sustained_candidate_display_only".into();
+    let cooldown = ContractWhaleDiscordCooldownStore::new();
+    let mut settings = ContractWhaleDiscordSettings::dry_run_for_tests();
+    let outcome =
+        notify_contract_whale_event_tape(&settings, &signal, None, &cooldown, signal.ts - 1).await;
+    assert!(!outcome.eligible && !outcome.sent);
+    assert_eq!(outcome.reason, "behavior_source_grade_unavailable_display_only");
+    let payload = outcome.payload.unwrap();
+    assert!(payload["content"]
+        .as_str()
+        .unwrap()
+        .contains("合约市场事件 UNRATED"));
+    settings.enabled = false;
+    assert_eq!(
+        evaluate_contract_whale_event_tape_gate(
+            &settings,
+            &signal,
+            &cooldown,
+            signal.ts - 1,
+            signal.ts
+        )
+        .reason,
+        "disabled"
+    );
+    settings.enabled = true;
+    signal.symbol = "ETH".into();
+    signal.base_asset = "ETH".into();
+    signal.quantity_unit = "ETH".into();
+    signal.total_volume_btc = 20_000.0;
+    signal.total_notional_usd = 60_000_000.0;
+    signal.event_lifecycle = Default::default();
+    signal.event_lifecycle.unique_turnover_available = true;
+    signal.event_lifecycle.unique_turnover_notional_usd = Some(60_000_000.0);
+    signal.impact_evidence = Some(serde_json::from_value(serde_json::json!({
+        "dataQuality":100,"confirmedSourceCount":2,"baselineSampleCount":10000,"robustPercentile":95.0,
+        "baselineContext":{"windowSec":signal.window_sec,"thresholdProfile":signal.threshold_profile,
+            "requiredSamples":100,"lookbackFromMs":0,"lookbackToMs":signal.ts-1,"policyVersion":"window_population_7d_v1"},
+        "materialityPolicy":{"policyVersion":"symbol_materiality_v1","symbol":"ETH","nativeBtcFallback":false}
+    })).unwrap());
+    for grade in ["C", "B", "A", "S", "UNRATED"] {
+        signal.impact_level = Some(grade.into());
+        let decision = evaluate_contract_whale_event_tape_gate(
+            &settings, &signal, &cooldown, signal.ts - 1, signal.ts,
+        );
+        assert_eq!(decision.allowed, grade != "C", "ETH {grade}: {}", decision.reason);
+        if grade == "C" { assert_eq!(decision.reason, "c_grade_display_only"); }
+    }
+    signal.impact_level = Some("B".into());
+    signal.total_volume_btc = 50.0;
+    signal.total_notional_usd = 150_000.0;
+    signal.net_volume_btc = 25.0;
+    signal.oi_change_1m_btc = None;
+    signal.oi_change_5m_btc = None;
+    signal.price_move_pct = Some(0.01);
+    signal.event_quality = Default::default();
+    assert_eq!(
+        evaluate_contract_whale_event_tape_gate(
+            &settings,
+            &signal,
+            &cooldown,
+            signal.ts - 1,
+            signal.ts
+        )
+        .reason,
+        "bad_quality",
+        "sustained default quality must be recomputed exactly as the tape"
+    );
+}
+
+use support::temp_store;
 
 use btc_toxic_flow_monitor_rs::{
     contract_whale_monitor::{
@@ -6,17 +179,18 @@ use btc_toxic_flow_monitor_rs::{
         detector::detect_contract_whale_signal,
         discord_notifier::{
             build_contract_whale_discord_log_preview, build_contract_whale_discord_payload,
-            evaluate_contract_whale_discord_gate, notify_contract_whale_discord_with_cooldown,
-            validate_discord_webhook_url, ContractWhaleDiscordCooldownStore,
-            ContractWhaleDiscordSettings,
+            evaluate_contract_whale_discord_gate, evaluate_contract_whale_discord_v3_gate,
+            notify_contract_whale_discord_with_cooldown, validate_discord_webhook_url,
+            ContractWhaleDiscordCooldownStore, ContractWhaleDiscordSettings,
+        },
+        impact_grade::{
+            ContractEventImpactAssessment, ContractEventImpactGrade, ImpactGradeEvidence,
+            ImpactGradeState,
         },
         normalizer::{normalize_binance_agg_trade, normalize_bitfinex_trade},
         types::{ContractWhaleDirection, ContractWhaleSeverity, ContractWhaleSignalType},
     },
-    storage::{
-        contract_whale_repo::{ContractWhaleDiscordOutboxStatus, ContractWhaleRepo},
-        SqliteStore,
-    },
+    storage::contract_whale_repo::{ContractWhaleDiscordOutboxStatus, ContractWhaleRepo},
 };
 
 #[test]
@@ -206,6 +380,98 @@ fn cwm_discord_gate_reports_duplicate_low_score_and_data_quality_reasons() {
 }
 
 #[test]
+fn cwm_v3_discord_gate_uses_confirmed_grade_not_legacy_rank() {
+    let settings = live_settings_for_tests();
+    let cooldown = ContractWhaleDiscordCooldownStore::new();
+    let mut signal = sample_s_signal();
+    signal.severity = ContractWhaleSeverity::Calm;
+    signal.score = 1;
+    signal.data_quality = 1;
+    signal.discord_eligible = false;
+    signal.discord_reason = "medium_or_low_display_only".to_string();
+    let mut assessment = sample_v3_assessment(ContractEventImpactGrade::A);
+
+    let unsafe_source = evaluate_contract_whale_discord_v3_gate(
+        &settings,
+        &signal,
+        &assessment,
+        &cooldown,
+        signal.ts,
+    );
+    assert!(
+        !unsafe_source.allowed,
+        "canonical A cannot bypass source quality floors"
+    );
+    signal.severity = ContractWhaleSeverity::High;
+    signal.score = 80;
+    signal.data_quality = 70;
+    let allowed = evaluate_contract_whale_discord_v3_gate(
+        &settings,
+        &signal,
+        &assessment,
+        &cooldown,
+        signal.ts,
+    );
+    assert!(allowed.allowed);
+    assert_eq!(allowed.reason, "v3_confirmed_grade");
+
+    assessment.grade = ContractEventImpactGrade::B;
+    let rejected = evaluate_contract_whale_discord_v3_gate(
+        &settings,
+        &signal,
+        &assessment,
+        &cooldown,
+        signal.ts,
+    );
+    assert!(!rejected.allowed);
+    assert_eq!(rejected.reason, "v3_grade_not_confirmed");
+
+    assessment.grade = ContractEventImpactGrade::S;
+    assessment.state = ImpactGradeState::Provisional;
+    let provisional = evaluate_contract_whale_discord_v3_gate(
+        &settings,
+        &signal,
+        &assessment,
+        &cooldown,
+        signal.ts,
+    );
+    assert!(!provisional.allowed);
+    assert_eq!(provisional.reason, "v3_grade_not_confirmed");
+}
+
+#[test]
+fn cwm_v3_discord_gate_keeps_operational_warmup_and_cooldown_safeguards() {
+    let settings = live_settings_for_tests();
+    let cooldown = ContractWhaleDiscordCooldownStore::new();
+    let assessment = sample_v3_assessment(ContractEventImpactGrade::S);
+    let mut warmup = sample_s_signal();
+    warmup.discord_reason = "warmup_collect_only".to_string();
+    let warmup_decision = evaluate_contract_whale_discord_v3_gate(
+        &settings,
+        &warmup,
+        &assessment,
+        &cooldown,
+        warmup.ts,
+    );
+    assert!(!warmup_decision.allowed);
+    assert_eq!(warmup_decision.reason, "warmup_collect_only");
+
+    let sent = sample_s_signal();
+    cooldown.record_sent(&sent, sent.ts);
+    let mut repeated = sent.clone();
+    repeated.id = "contract-whale-v3-repeat".to_string();
+    let cooldown_decision = evaluate_contract_whale_discord_v3_gate(
+        &settings,
+        &repeated,
+        &assessment,
+        &cooldown,
+        sent.ts + 1_000,
+    );
+    assert!(!cooldown_decision.allowed);
+    assert_eq!(cooldown_decision.reason, "cooldown");
+}
+
+#[test]
 fn cwm_discord_gate_allows_primary_source_high_override() {
     let settings = live_settings_for_tests();
     let cooldown = ContractWhaleDiscordCooldownStore::new();
@@ -263,10 +529,10 @@ fn cwm_discord_gate_keeps_btc_medium_contract_signals_observe_only() {
 }
 
 #[test]
-fn cwm_discord_gate_allows_medium_b_a_s_impact_levels() {
+fn cwm_discord_gate_only_allows_major_legacy_impact_levels() {
     let settings = live_settings_for_tests();
 
-    for level in ["B", "A", "S"] {
+    for level in ["A", "S"] {
         let cooldown = ContractWhaleDiscordCooldownStore::new();
         let signal = sample_medium_impact_signal(level, 80);
         let decision =
@@ -275,6 +541,15 @@ fn cwm_discord_gate_allows_medium_b_a_s_impact_levels() {
         assert!(decision.allowed, "impact level {level} should be allowed");
         assert_eq!(decision.reason, "eligible");
     }
+
+    let cooldown = ContractWhaleDiscordCooldownStore::new();
+    let signal = sample_medium_impact_signal("B", 80);
+    let decision = evaluate_contract_whale_discord_gate(&settings, &signal, &cooldown, signal.ts);
+    assert!(
+        !decision.allowed,
+        "B is inbox-only and must not be delivered"
+    );
+    assert_eq!(decision.reason, "observe_only");
 }
 
 #[test]
@@ -286,7 +561,7 @@ fn cwm_discord_gate_keeps_medium_c_impact_observe_only() {
     let decision = evaluate_contract_whale_discord_gate(&settings, &signal, &cooldown, signal.ts);
 
     assert!(!decision.allowed);
-    assert_eq!(decision.reason, "observe_only");
+    assert_eq!(decision.reason, "c_grade_display_only");
 }
 
 #[test]
@@ -340,7 +615,7 @@ fn cwm_discord_gate_blocks_medium_impact_when_quality_or_warmup_blocks() {
 fn cwm_discord_gate_dedupes_medium_impact_level_signals() {
     let settings = live_settings_for_tests();
     let cooldown = ContractWhaleDiscordCooldownStore::new();
-    let signal = sample_medium_impact_signal("B", 80);
+    let signal = sample_medium_impact_signal("A", 80);
 
     let first = evaluate_contract_whale_discord_gate(&settings, &signal, &cooldown, signal.ts);
     assert!(first.allowed);
@@ -593,6 +868,108 @@ fn sample_s_signal() -> btc_toxic_flow_monitor_rs::contract_whale_monitor::types
     signal
 }
 
+fn sample_v3_assessment(grade: ContractEventImpactGrade) -> ContractEventImpactAssessment {
+    ContractEventImpactAssessment {
+        event_id: "contract-whale-v3-event".to_string(),
+        episode_id: "contract-whale-v3-episode".to_string(),
+        symbol: "BTC".to_string(),
+        grade_version: "v3".to_string(),
+        grade,
+        state: ImpactGradeState::Confirmed,
+        status: btc_toxic_flow_monitor_rs::contract_whale_monitor::impact_grade::AssessmentStatus::Graded,
+        reason_codes: vec!["test".to_string()],
+        assessed_at_ms: 1_700_000_015_000,
+        evidence: ImpactGradeEvidence {
+            volume_rating: None,
+            behavior_rating: None,
+            assessment_inputs: None,
+            grade_checks: None,
+            next_tier_missing: None,
+            tail_support: None,
+            shadow_assessment: None,
+            data_quality: 95,
+            peak_window_volume_btc: Some(3_000.0),
+            robust_percentile: Some(99.9),
+            robust_z: Some(4.2),
+            abs_price_move_pct: Some(1.2),
+            oi_change_pct: Some(0.8),
+            live_liquidation_btc: Some(2_000.0),
+            live_liquidation_notional_usd: Some(140_000_000.0),
+            unique_turnover_btc: Some(3_000.0),
+            unique_turnover_notional_usd: Some(210_000_000.0),
+            confirmed_source_count: 2,
+            baseline_sample_count: 100,
+            baseline_context: None,
+            materiality_policy: None,
+            tail_required_samples: None,
+            flow_anomaly_score: Some(95.0),
+            market_impact_score: Some(90.0),
+            confidence_score: Some(98.0),
+        },
+    }
+}
+
+#[tokio::test]
+async fn main_force_v3_payload_uses_canonical_grade_not_detector_severity() {
+    let mut settings = live_settings_for_tests();
+    settings.dry_run = true;
+    let mut signal = sample_s_signal();
+    signal.score = 37;
+    signal.severity = ContractWhaleSeverity::Medium;
+    let outcome = btc_toxic_flow_monitor_rs::contract_whale_monitor::discord_notifier::notify_contract_whale_discord_v3(
+        &settings, &signal, &sample_v3_assessment(ContractEventImpactGrade::A), None,
+        &ContractWhaleDiscordCooldownStore::new()).await;
+    let payload = outcome.payload.unwrap();
+    assert!(payload["content"].as_str().unwrap().contains("异动 A:"));
+    assert!(payload["embeds"][0]["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|field| field["name"] == "Event Grade" && field["value"] == "A"));
+}
+
+#[test]
+fn main_force_canonical_a_ignores_legacy_rank_but_keeps_quality_and_warmup() {
+    let settings = ContractWhaleDiscordSettings::dry_run_for_tests();
+    let cooldown = ContractWhaleDiscordCooldownStore::new();
+    let mut signal = sample_s_signal();
+    let assessment = sample_v3_assessment(ContractEventImpactGrade::A);
+    signal.score = 37;
+    signal.severity = ContractWhaleSeverity::Medium;
+    let decision = evaluate_contract_whale_discord_v3_gate(
+        &settings,
+        &signal,
+        &assessment,
+        &cooldown,
+        signal.ts,
+    );
+    assert!(decision.allowed, "{:?}", decision);
+    assert_eq!(decision.reason, "dry_run");
+    signal.data_quality = 69;
+    assert!(
+        !evaluate_contract_whale_discord_v3_gate(
+            &settings,
+            &signal,
+            &assessment,
+            &cooldown,
+            signal.ts
+        )
+        .allowed
+    );
+    signal.data_quality = 95;
+    signal.discord_reason = "warmup_collect_only".into();
+    assert!(
+        !evaluate_contract_whale_discord_v3_gate(
+            &settings,
+            &signal,
+            &assessment,
+            &cooldown,
+            signal.ts
+        )
+        .allowed
+    );
+}
+
 fn sample_single_exchange_high_signal(
 ) -> btc_toxic_flow_monitor_rs::contract_whale_monitor::types::ContractWhaleSignal {
     let mut signal = sample_s_signal();
@@ -714,16 +1091,54 @@ fn live_settings_for_tests() -> ContractWhaleDiscordSettings {
     settings
 }
 
-fn temp_store(name: &str) -> SqliteStore {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!(
-        "btc-toxic-flow-{name}-{unique}-{}.sqlite",
-        std::process::id()
-    ));
-    let store = SqliteStore::open(path.to_str().unwrap()).unwrap();
-    store.migrate().unwrap();
-    store
+#[test]
+fn c_grade_cannot_bypass_notification_policy_with_high_legacy_severity() {
+    for symbol in ["BTC", "ETH"] {
+        let mut signal = sample_s_signal();
+        signal.symbol = symbol.into();
+        signal.impact_level = Some("C".into());
+        let decision = evaluate_contract_whale_discord_gate(
+            &live_settings_for_tests(), &signal, &ContractWhaleDiscordCooldownStore::new(), signal.ts,
+        );
+        assert!(!decision.allowed, "{symbol} C must not use high severity as an override");
+        assert_eq!(decision.reason, "c_grade_display_only");
+    }
+}
+
+#[tokio::test]
+async fn c_grade_blocks_a_queued_event_after_canonical_grade_refresh() {
+    use btc_toxic_flow_monitor_rs::{
+        contract_whale_monitor::{config::contract_whale_runtime_config,
+            discord_notifier::notify_contract_whale_event_tape},
+        storage::ContractEventGradeRepo,
+    };
+    let mut signal = sample_medium_impact_signal("A", 100);
+    let configured=contract_whale_runtime_config().impact_grade_v3.grade_version.clone();
+    signal.impact_grade_version = Some(btc_toxic_flow_monitor_rs::contract_whale_monitor::volume_grade::canonical_grade_version("BTC",&configured));
+    let store = temp_store("queued-c-grade-policy");
+    store.upsert_contract_whale_signals(&[signal.clone()]).unwrap();
+    let mut assessment = sample_v3_assessment(ContractEventImpactGrade::C);
+    assessment.event_id = signal.id.clone();
+    assessment.episode_id = signal.id.clone();
+    assessment.grade_version = configured;
+    assessment.evidence.baseline_context = Some(serde_json::from_value(serde_json::json!({
+        "windowSec":signal.window_sec,"thresholdProfile":signal.threshold_profile,
+        "requiredSamples":100,"lookbackFromMs":0,"lookbackToMs":signal.ts-1,
+        "policyVersion":"window_population_7d_v1"
+    })).unwrap());
+    let assessment=btc_toxic_flow_monitor_rs::contract_whale_monitor::behavior_grade::assess_btc_behavior_grade(&assessment,&signal,&[],signal.ts+1);
+    let end=(signal.ts+1)/1000*1000;
+    let buckets=(0..300).map(|i|btc_toxic_flow_monitor_rs::contract_whale_monitor::types::ContractFlowBucket{
+        ts_bucket:end-300000+i*1000,exchange:"binance".into(),symbol:"BTC".into(),
+        buy_volume_btc:2.0/3.0,sell_volume_btc:1.0/3.0,trade_count:2,..Default::default()
+    }).collect::<Vec<_>>();
+    let assessment=btc_toxic_flow_monitor_rs::contract_whale_monitor::volume_grade::apply_volume_grade(&assessment,&signal,&buckets,signal.ts+1);
+    assert_eq!(assessment.grade,ContractEventImpactGrade::C);
+    ContractEventGradeRepo::new(store.clone()).freeze_volume_assessment(&signal,&assessment, signal.ts+1).unwrap();
+    let result = notify_contract_whale_event_tape(
+        &ContractWhaleDiscordSettings::dry_run_for_tests(), &signal, Some(store),
+        &ContractWhaleDiscordCooldownStore::new(), signal.ts - 1,
+    ).await;
+    assert!(!result.eligible && !result.sent);
+    assert_eq!(result.reason, "c_grade_display_only");
 }

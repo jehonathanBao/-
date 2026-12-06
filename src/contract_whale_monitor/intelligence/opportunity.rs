@@ -5,7 +5,9 @@ use crate::contract_whale_monitor::types::{
     ContractWhaleRegimeSnapshot, ContractWhaleSignal,
 };
 
-use super::{liquidity::behavior_for_signal, strength::score_signal_strength};
+use super::{
+    estimated_signal_range, liquidity::behavior_for_signal, strength::score_signal_strength,
+};
 
 pub fn derive_opportunity_map(
     items: &[ContractWhaleSignal],
@@ -18,21 +20,39 @@ pub fn derive_opportunity_map(
     for behavior in liquidity_behaviors {
         let zone_type = behavior_zone_type(&behavior.behavior);
         let description = match behavior.behavior.as_str() {
-            "absorption" => "承接区反复出现，适合观察主力是否继续吸收卖压。",
-            "breakout_pressure" => "价格上方压力持续累积，等待后续是否形成确认突破。",
-            "fake_breakout" => "冲高后跟随不足，假突破风险偏高。",
-            "liquidity_sweep" => "流动性被快速抽走，需警惕清算式放大。",
-            "distribution" => "分发痕迹增强，注意上方承接是否衰减。",
-            _ => "订单块行为正在形成，适合继续观察结构是否确认。",
+            "absorption" => "信号推断可能存在承接，需观察后续价格和订单簿是否确认。",
+            "breakout_pressure" => "观察到主动买盘与同向价格响应，结构突破尚未确认。",
+            "fake_breakout" => "观察到上行压制与价格跟随不足，尚未确认结构突破后回落。",
+            "liquidity_sweep" => {
+                "公开强平样本或待核实的清算背景，不能据此认定扫单或全市场清算规模。"
+            }
+            "distribution" => "观察到主动卖盘与同向价格走弱，不能据此判断派发意图。",
+            _ => "公开成交方向尚不明确，只记录未归因流量；参考价格区间不代表订单块。",
+        };
+        let valid_behavior_range = behavior.low_price.is_finite()
+            && behavior.high_price.is_finite()
+            && behavior.low_price > 0.0
+            && behavior.high_price >= behavior.low_price;
+        let (low_price, high_price, range_label) = if valid_behavior_range {
+            (
+                behavior.low_price,
+                behavior.high_price,
+                format!(
+                    "估算参考风险带 {:.0} - {:.0}（需确认）",
+                    behavior.low_price, behavior.high_price
+                ),
+            )
+        } else {
+            (0.0, 0.0, "参考价不可用".to_string())
         };
         upsert_zone(
             &mut zones,
             ContractWhaleOpportunityZone {
                 zone_type: zone_type.to_string(),
                 label: behavior_label(zone_type).to_string(),
-                low_price: behavior.low_price,
-                high_price: behavior.high_price,
-                range_label: behavior.range_label.clone(),
+                low_price,
+                high_price,
+                range_label,
                 strength_score: behavior.strength_score,
                 description: description.to_string(),
             },
@@ -42,7 +62,7 @@ pub fn derive_opportunity_map(
     for event in ranked_events {
         if let Some(signal) = items.iter().find(|item| item.id == event.signal_id) {
             let zone_type = behavior_zone_type(behavior_for_signal(signal));
-            let (low_price, high_price, range_label) = signal_range(signal);
+            let (low_price, high_price, range_label) = estimated_signal_range(signal);
             upsert_zone(
                 &mut zones,
                 ContractWhaleOpportunityZone {
@@ -91,30 +111,14 @@ fn behavior_zone_type(behavior: &str) -> &'static str {
 }
 
 fn behavior_label(zone_type: &str) -> &'static str {
+    // Preserve historical zone keys; their labels are observations, not proof
+    // of the structural interpretations formerly implied by those keys.
     match zone_type {
-        "absorption_zone" => "Absorption Zone",
-        "breakout_pressure_zone" => "Breakout Pressure",
-        "fake_breakout_risk" => "Fake Breakout Risk",
-        "liquidity_sweep_zone" => "Liquidity Sweep",
-        "reversal_zone" => "Reversal Zone",
-        _ => "Order Block",
+        "absorption_zone" => "Possible Absorption",
+        "breakout_pressure_zone" => "Observed Active Buy Pressure",
+        "fake_breakout_risk" => "Observed Upside Suppression",
+        "liquidity_sweep_zone" => "Liquidation Context",
+        "reversal_zone" => "Observed Active Sell Pressure",
+        _ => "Unattributed Public Flow",
     }
-}
-
-fn signal_range(signal: &ContractWhaleSignal) -> (f64, f64, String) {
-    let anchor = signal
-        .order_price_usd
-        .or(signal.current_market_price_usd)
-        .unwrap_or_default();
-    if anchor <= 0.0 {
-        return (0.0, 0.0, "N/A".to_string());
-    }
-    let band_pct = (signal.price_move_pct.unwrap_or(0.12).abs() / 100.0).clamp(0.0008, 0.0020);
-    let low = round2(anchor * (1.0 - band_pct));
-    let high = round2(anchor * (1.0 + band_pct));
-    (low, high, format!("{:.0} - {:.0}", low, high))
-}
-
-fn round2(value: f64) -> f64 {
-    (value * 100.0).round() / 100.0
 }

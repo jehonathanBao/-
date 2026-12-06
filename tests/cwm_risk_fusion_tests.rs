@@ -1225,6 +1225,8 @@ fn observed_metric_lineage() -> std::collections::BTreeMap<String, MetricLineage
 
 fn sample_cwm_signal() -> ContractWhaleSignal {
     let mut signal = ContractWhaleSignal {
+        sustained_flow: None,
+        passive_execution: None,
         id: "contract-whale:BTC:15:1700000000000:buy".to_string(),
         ts: 1_700_000_000_000,
         symbol: "BTC".to_string(),
@@ -1269,6 +1271,11 @@ fn sample_cwm_signal() -> ContractWhaleSignal {
         normalized_strength: None,
         impact_score: None,
         impact_z_score: None,
+        impact_grade_state: None,
+        impact_grade_version: None,
+        impact_reason_codes: Vec::new(),
+        impact_evidence: None,
+        multi_horizon_impact: None,
         multi_exchange_confirmed: true,
         liquidation_suspected: false,
         liquidation_long_btc: 0.0,

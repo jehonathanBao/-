@@ -1,0 +1,5512 @@
+{
+  "cases": [
+    {
+      "clock": {
+        "eventAtMs": 1800001799999,
+        "evidenceCutoffMs": 1800001807000,
+        "observedAtMs": 1800001807000,
+        "researchCollectionAnchorMs": 1800001807000,
+        "sourceKnownAtMs": 1800001805000,
+        "windowEndMs": 1800001800000,
+        "windowStartMs": 1800001740000
+      },
+      "construction": "synthetic_moderate_source_passes_actual_sustained_admission",
+      "context": {
+        "behavior": "persistent_buy_pressure",
+        "behaviorConfirmedAtMs": 1800001806000,
+        "behaviorExplanation": {
+          "availability": "available",
+          "conflicts": [],
+          "evidenceCutoffMs": 1800001807000,
+          "evidenceScope": "latest_frozen_source_window",
+          "hypotheses": [
+            {
+              "alignedResponseBps": 10.0,
+              "alternatives": [
+                "actor_position_and_causality_unknown"
+              ],
+              "conflicts": [],
+              "id": "H1",
+              "missing": [
+                "same_venue_frozen_range_acceptance_unavailable",
+                "protocol_continuity_unknown"
+              ],
+              "passive": null,
+              "persistence": {
+                "alignedBinFraction": 1.0,
+                "expectedBins": 6,
+                "netParticipation": 0.2,
+                "observedBins": 6
+              },
+              "priceBasis": "binance_perp_last",
+              "priceState": "same_direction",
+              "quantityBasis": "q",
+              "returnConvention": "simple_bps",
+              "side": "active_buy",
+              "sourceState": "established",
+              "support": [
+                "sustained_active_pressure_observed"
+              ]
+            },
+            {
+              "alignedResponseBps": null,
+              "alternatives": [
+                "actor_position_and_causality_unknown"
+              ],
+              "conflicts": [],
+              "id": "H2",
+              "missing": [
+                "paired_normal_execution_not_retained_or_qualified_at_cutoff",
+                "raw_pair_replay_unavailable",
+                "opposite_passive_side_not_observed_in_latest_source",
+                "same_venue_response_unavailable",
+                "same_venue_frozen_range_acceptance_unavailable",
+                "protocol_continuity_unknown"
+              ],
+              "passive": null,
+              "persistence": null,
+              "priceBasis": "unknown",
+              "priceState": "unknown",
+              "quantityBasis": "unknown",
+              "returnConvention": "unknown",
+              "side": "unknown",
+              "sourceState": "missing",
+              "support": []
+            }
+          ],
+          "missing": [
+            "historical_source_pairing_detail_not_projected"
+          ],
+          "processConfirmed": true,
+          "processEvidenceScope": "existing_process_summary",
+          "processPriceBasis": "monitor_btc_composite_mid",
+          "sameVenueAcceptanceProven": false,
+          "schemaVersion": "cwm_behavior_explanation_v1",
+          "sourceAdmitted": true,
+          "sourceEventId": "synthetic-p12-H1-confirmed",
+          "sourceKnownAtMs": 1800001805000,
+          "sourcePriceAccepted": true,
+          "sourceQualified": true,
+          "sourceQuality": true,
+          "support": [
+            "independent_closed_source_windows",
+            "measured_signed_event_price_passes_declared_dynamic_threshold",
+            "current_closed_price_accepts_observed_direction"
+          ],
+          "timing": {
+            "confirmationDelayMs": 1000,
+            "priceBasis": "monitor_btc_composite_mid",
+            "priceChangeBps": 0.0,
+            "priceChangeUsd": 0.0,
+            "reasonCodes": [],
+            "returnConvention": "simple_bps"
+          },
+          "validationStatus": "unvalidated",
+          "windowEndMs": 1800001800000,
+          "windowStartMs": 1800001740000
+        },
+        "behaviorStage": "confirmed",
+        "canonicalGrade": "A",
+        "caseId": "cwm-execution-v2:cwm-behavior:BTC:persistent_buy_pressure:1800001740000",
+        "confirmationPrice": {
+          "reasonCodes": [],
+          "receivedAtMs": 1800001806000,
+          "source": "monitor_btc_composite_mid",
+          "sourceAtMs": 1800001806000,
+          "status": "available",
+          "unit": "USD",
+          "value": 100400.0
+        },
+        "confluence": {
+          "contradictingEvidence": [],
+          "coverageSemantics": "observed_sources_not_total_market_coverage",
+          "funding": {
+            "reasonCodes": [
+              "funding_kind_and_period_not_preserved"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "rate",
+            "value": null
+          },
+          "fundingDetails": [],
+          "fundingSources": [],
+          "leadLagStatus": "unknown",
+          "liquidationSampleBtc": {
+            "reasonCodes": [
+              "sampled_liquidation_scope_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "BTC",
+            "value": null
+          },
+          "missingReasons": [
+            "source_clock_offset_and_network_latency_not_estimated",
+            "oi_does_not_identify_actor_or_open_long_short",
+            "aligned_spot_flow_missing"
+          ],
+          "oi": {
+            "reasonCodes": [
+              "per_source_oi_units_or_contract_conversion_not_comparable"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "BTC",
+            "value": null
+          },
+          "oiDetails": [],
+          "oiSources": [],
+          "sources": [
+            {
+              "activityCoverage": 1.0,
+              "direction": "bullish",
+              "knownAtMs": 1800001805000,
+              "market": "perp",
+              "netNotionalUsd": 14000000.0,
+              "pricePath": {
+                "basis": "last_executed_trade_price",
+                "end": {
+                  "activationFenceMs": 1800001805000,
+                  "boundaryDistanceMs": 0,
+                  "eventAtMs": 1800001800000,
+                  "observedAtMs": 1800001800002,
+                  "price": 100100.0,
+                  "receivedAtMs": 1800001800001,
+                  "sampleCommitWitnessAtMs": 1800001800003,
+                  "transactionAtMs": 1800001800000
+                },
+                "expectedNativeSlots": 24,
+                "market": "perp",
+                "maxNativeGapMs": 2500,
+                "nativeSlotCoverage": 1.0,
+                "observedNativeSlots": 24,
+                "priceEligibility": "validated_aggtrade_including_zero_normal_quantity",
+                "responseBps": {
+                  "reasonCodes": [],
+                  "receivedAtMs": 1800001805000,
+                  "source": "binance_perp_last_price_basis_not_mid",
+                  "sourceAtMs": 1800001800000,
+                  "status": "available",
+                  "unit": "bps",
+                  "value": 10.0
+                },
+                "returnConvention": "simple_bps",
+                "samplingSemantics": "synthetic_endpoint_contract_not_raw_pair_replay",
+                "start": {
+                  "activationFenceMs": 1800001745000,
+                  "boundaryDistanceMs": 0,
+                  "eventAtMs": 1800001740000,
+                  "observedAtMs": 1800001740002,
+                  "price": 100000.0,
+                  "receivedAtMs": 1800001740001,
+                  "sampleCommitWitnessAtMs": 1800001740003,
+                  "transactionAtMs": 1800001740000
+                },
+                "venue": "binance",
+                "windowEndAtMs": 1800001800000,
+                "windowStartAtMs": 1800001740000
+              },
+              "priceResponseBps": {
+                "reasonCodes": [],
+                "receivedAtMs": 1800001805000,
+                "source": "binance_perp_last_price_basis_not_mid",
+                "sourceAtMs": 1800001800000,
+                "status": "available",
+                "unit": "bps",
+                "value": 10.0
+              },
+              "reasonCodes": [
+                "stored_version_known_time_not_original_network_receipt",
+                "activity_slot_coverage_not_feed_completeness"
+              ],
+              "sourceAtMs": 1800001800000,
+              "status": "available",
+              "venue": "binance",
+              "windowEndAtMs": 1800001800000,
+              "windowStartAtMs": 1800001740000
+            }
+          ],
+          "status": "unavailable",
+          "supportingEvidence": []
+        },
+        "currentPriceValidation": "accepted",
+        "deliveryAckAtMs": null,
+        "deliveryReferencePrice": {
+          "reasonCodes": [
+            "no_verified_real_delivery_ack"
+          ],
+          "receivedAtMs": null,
+          "source": "",
+          "sourceAtMs": null,
+          "status": "unavailable",
+          "unit": "USD",
+          "value": null
+        },
+        "direction": "bullish",
+        "evaluationSummary": null,
+        "eventAtMs": 1800001799999,
+        "executionProcessId": "cwm-execution-v2:cwm-behavior:BTC:persistent_buy_pressure:1800001740000",
+        "expiresAtMs": 1800001817000,
+        "firstSeenAtMs": 1800001805000,
+        "firstSeenPrice": {
+          "reasonCodes": [],
+          "receivedAtMs": 1800001805000,
+          "source": "monitor_btc_composite_mid",
+          "sourceAtMs": 1800001805000,
+          "status": "available",
+          "unit": "USD",
+          "value": 100400.0
+        },
+        "gradeProcessId": "synthetic-p12-grade-H1-confirmed",
+        "invalidation": {
+          "boundary": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001807000,
+            "source": "monitor_btc_composite_mid",
+            "sourceAtMs": 1800001680000,
+            "status": "available",
+            "unit": "USD",
+            "value": 99950.0
+          },
+          "criteria": [
+            "two_closed_15s_medians_cross_actual_adverse_boundary",
+            "observed_break_then_two_closed_reentry_medians"
+          ],
+          "semantics": "existing_v2_two_closed_15s_medians_with_actual_dynamic_buffer;reentry_only_after_observed_break",
+          "status": "active"
+        },
+        "messageUpdate": {
+          "observedAtMs": null,
+          "status": "unavailable",
+          "updatedAtMs": null
+        },
+        "missingReasons": [
+          "oi_unavailable_position_attribution_unknown",
+          "source_network_receipt_unknown_first_context_observation_used"
+        ],
+        "opportunity": {
+          "costAdjustedDistance": {
+            "reasonCodes": [
+              "versioned_execution_costs_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "currentOpposingTarget": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "distanceToInvalidation": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "distanceToOpposingZone": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "firstFrozenTarget": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "movedSinceFirstSeen": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001807000,
+            "source": "frozen_composite_structure_geometry",
+            "sourceAtMs": 1800001807000,
+            "status": "available",
+            "unit": "USD",
+            "value": 0.0
+          },
+          "progressToFrozenZone": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "ratio",
+            "value": null
+          },
+          "reasonCodes": [
+            "opposing_zone_or_causally_proven_buffered_invalidation_missing"
+          ],
+          "state": "insufficient_evidence",
+          "structuralRatio": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "ratio",
+            "value": null
+          }
+        },
+        "pressure": {
+          "aggressiveBuyBtc": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "BTC",
+            "value": 420.0
+          },
+          "aggressiveBuyNotionalUsd": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "USD",
+            "value": 42000000.0
+          },
+          "aggressiveSellBtc": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "BTC",
+            "value": 280.0
+          },
+          "aggressiveSellNotionalUsd": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "USD",
+            "value": 28000000.0
+          },
+          "alignedResponseBps": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q+monitor_btc_composite_mid",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "bps",
+            "value": 5.977882015219798
+          },
+          "baselineMedianResponse": {
+            "reasonCodes": [
+              "aligned_window_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "bps_per_million_USD",
+            "value": null
+          },
+          "baselinePercentile": {
+            "reasonCodes": [
+              "fewer_than_200_independent_prior_same_scope_windows"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "insufficient_samples",
+            "unit": "percentile",
+            "value": null
+          },
+          "baselineSamples": 0,
+          "imbalance": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "ratio",
+            "value": 0.2
+          },
+          "interpretation": "observed_aligned_response",
+          "netNotionalUsd": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "USD",
+            "value": 14000000.0
+          },
+          "priceMoveBps": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q+monitor_btc_composite_mid",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "bps",
+            "value": 5.977882015219798
+          },
+          "responsePerMillionNet": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q+monitor_btc_composite_mid",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "bps_per_million_USD",
+            "value": 0.42699157251569986
+          },
+          "returnConvention": "log_bps",
+          "windowSec": 60
+        },
+        "receiptOutcomes": [],
+        "sourceEventId": "synthetic-p12-H1-confirmed",
+        "sourceKnownAtMs": 1800001805000,
+        "structure": {
+          "currentPrice": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001807000,
+            "source": "monitor_btc_composite_mid",
+            "sourceAtMs": 1800001807000,
+            "status": "available",
+            "unit": "USD",
+            "value": 100400.0
+          },
+          "missingReasons": [
+            "price_level_history_insufficient",
+            "closed_utc_300s_composite_path_incomplete",
+            "closed_utc_900s_composite_path_incomplete",
+            "closed_utc_3600s_composite_path_incomplete",
+            "closed_utc_86400s_composite_path_incomplete"
+          ],
+          "priceValidationStatus": "accepted",
+          "v2BoundaryProven": true,
+          "volumeProfileStatus": "price_level_history_insufficient",
+          "vwap": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q_executed_sum_pq_over_sum_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "USD",
+            "value": 100000.0
+          },
+          "zones": [
+            {
+              "frozenAtMs": 1800001680000,
+              "kind": "prior_60s_median_low",
+              "knownAtMs": 1800001680000,
+              "lowerUsd": 100000.0,
+              "sampling": {
+                "coverage": 1.0,
+                "expectedSlots": 24,
+                "maxGapMs": 1000,
+                "observedSamples": 60,
+                "observedSlots": 24,
+                "slotMs": 2500
+              },
+              "source": "monitor_btc_composite_mid",
+              "sourceAtMs": 1800001680000,
+              "upperUsd": 100000.0,
+              "windowSec": 60
+            },
+            {
+              "frozenAtMs": 1800001680000,
+              "kind": "prior_60s_median_high",
+              "knownAtMs": 1800001680000,
+              "lowerUsd": 100000.0,
+              "sampling": {
+                "coverage": 1.0,
+                "expectedSlots": 24,
+                "maxGapMs": 1000,
+                "observedSamples": 60,
+                "observedSlots": 24,
+                "slotMs": 2500
+              },
+              "source": "monitor_btc_composite_mid",
+              "sourceAtMs": 1800001680000,
+              "upperUsd": 100000.0,
+              "windowSec": 60
+            }
+          ]
+        },
+        "timeline": []
+      },
+      "gradeAnchor": {
+        "canonicalGrade": "A",
+        "causalCutoffMs": 1800001800000,
+        "gradeProcessId": "synthetic-p12-grade-H1-confirmed",
+        "provenance": "test_only_typed_GradeAssociation_validated_by_ContextInputs_and_projected_by_build_snapshot_with_source",
+        "sourceEventId": "synthetic-p12-H1-confirmed",
+        "synthetic": true
+      },
+      "id": "H1_confirmed",
+      "source": {
+        "activeContractSources": [
+          "binance"
+        ],
+        "activeSources": {
+          "activeContractSources": [],
+          "configuredContractSources": [],
+          "contract": [],
+          "eligibleContractSources": [],
+          "spot": [],
+          "thresholdProfile": "",
+          "thresholdProfileReason": ""
+        },
+        "analysisOnly": true,
+        "baseAsset": "",
+        "classificationReasons": [],
+        "classificationVersion": "",
+        "cluster": {
+          "clusterId": "",
+          "dominantIntent": "single_signal",
+          "durationMs": 0,
+          "intensity": 0.0,
+          "priceRangePct": null,
+          "signalCount": 1,
+          "startedAt": 0,
+          "updatedAt": 0
+        },
+        "configuredContractSources": [],
+        "contractScore": null,
+        "currentMarketPriceUsd": null,
+        "dataQuality": 95,
+        "direction": "buy",
+        "discordEligible": false,
+        "discordReason": "candidate",
+        "discordSent": false,
+        "discordSentAt": null,
+        "discordWouldSend": false,
+        "displaySignalType": "",
+        "dominance": 0.2,
+        "dominantVenueNetContributionShare": null,
+        "dynamicBaselineBtc": null,
+        "dynamicMultiple": null,
+        "dynamicThresholdLevel": "",
+        "dynamicThresholds": {
+          "followPct": 0.05,
+          "microVolatilityPct": null,
+          "noFollowPct": 0.02,
+          "strongFollowPct": 0.0,
+          "volatilitySampleCount": 0,
+          "volatilitySource": "",
+          "volatilityStale": false
+        },
+        "eligibleContractSources": [],
+        "eventLifecycle": {
+          "displaySnapshotKind": "",
+          "eventId": "",
+          "flowStartTime": 0,
+          "lastUpdateTime": 0,
+          "latestSnapshot": null,
+          "latestSnapshotTs": 0,
+          "latestWindowVolumeBtc": 0.0,
+          "netOiDeltaBtc": null,
+          "oiAccumulated": 0.0,
+          "peakAbsOiDeltaBtc": null,
+          "peakSnapshot": null,
+          "peakSnapshotTs": 0,
+          "peakWindowVolumeBtc": 0.0,
+          "startTime": 0,
+          "status": "active",
+          "uniqueTurnoverAvailable": false,
+          "uniqueTurnoverBtc": null,
+          "uniqueTurnoverNotionalUsd": null,
+          "uniqueTurnoverReason": null,
+          "updateCount": 0,
+          "volumeAccumulated": 0.0
+        },
+        "eventQuality": {
+          "falseEventFlags": [],
+          "mergeSimilarityScore": 1.0,
+          "qualityScore": 1.0,
+          "valid": true
+        },
+        "evidence": {
+          "degradationReasons": [],
+          "dynamicMultiple": {
+            "state": "missing"
+          },
+          "evidenceDegraded": false,
+          "evidenceReason": null,
+          "funding": {
+            "state": "missing"
+          },
+          "liquidationReason": null,
+          "liquidationStatus": "",
+          "multiExchangeConfirmation": {
+            "state": "missing"
+          },
+          "oi": {
+            "state": "missing"
+          },
+          "percentileLevel": {
+            "state": "missing"
+          }
+        },
+        "exchanges": [
+          {
+            "buyNotionalUsd": 42000000.0,
+            "buyShare": 0.6,
+            "buyVolumeBtc": 420.0,
+            "dominance": 0.2,
+            "exchange": "binance",
+            "netContributionShare": 1.0,
+            "netVolumeBtc": 140.0,
+            "sellNotionalUsd": 28000000.0,
+            "sellShare": 0.4,
+            "sellVolumeBtc": 280.0,
+            "totalNotionalUsd": 70000000.0,
+            "totalVolumeBtc": 700.0,
+            "tradeCount": 120
+          }
+        ],
+        "executionEnabled": false,
+        "finalResult": "candidate",
+        "flowDirection": "balanced",
+        "fundingBias": null,
+        "fundingRate": null,
+        "id": "synthetic-p12-H1-confirmed",
+        "impactGradeState": null,
+        "impactGradeVersion": null,
+        "impactLevel": null,
+        "impactReasonCodes": [],
+        "impactScore": null,
+        "impactZScore": null,
+        "intentConfidence": 0,
+        "isStrongMainForceIntent": false,
+        "legacySignalType": "",
+        "liquidationForce": {
+          "activeZone": "neutral",
+          "cascadeIntensity": 0,
+          "estimatedForcedSizeUsd": 0.0,
+          "flowAttribution": {
+            "dominantDriver": "active_flow_unattributed",
+            "liquidationPct": 0.0,
+            "retailPct": 0.0,
+            "semantics": "participant_identity_unavailable_sampled_liquidations_only",
+            "unknownPct": 1.0,
+            "whalePct": 0.0
+          },
+          "longLiquidationPressure": 0,
+          "priceImpact": {
+            "liquidationCascade": 0.0,
+            "passiveAbsorption": 0.0,
+            "stopLossSweep": 0.0,
+            "whaleImpact": 0.0
+          },
+          "primaryDriver": "active_flow_unattributed",
+          "shortSqueezePressure": 0,
+          "stopHuntProbability": 0,
+          "zones": []
+        },
+        "liquidationLongBtc": 0.0,
+        "liquidationNotionalUsd": 0.0,
+        "liquidationRatio": null,
+        "liquidationShortBtc": 0.0,
+        "liquidationSuspected": false,
+        "mainExchange": "binance",
+        "mainForceScore": null,
+        "marketDriver": {
+          "components": [],
+          "derivativesPressurePct": 0.0,
+          "interpretation": "主导行为证据不足，交易者身份不可识别。",
+          "liquidityForcingPct": 0.0,
+          "marketState": "unknown",
+          "primaryDriver": "active_flow_unattributed",
+          "reflexivityPct": 0.0,
+          "whaleIntentPct": 0.0
+        },
+        "marketType": "perp",
+        "mergedFrom": [],
+        "multiExchangeConfirmed": false,
+        "multiHorizonImpact": null,
+        "netVolume": 0.0,
+        "netVolumeBtc": 140.0,
+        "normalizedStrength": null,
+        "oiAvailable": false,
+        "oiBias": null,
+        "oiChange1mBtc": null,
+        "oiChange5mBtc": null,
+        "oiChangePct": null,
+        "oiConsistentSources": [],
+        "oiContext": "oi_unavailable",
+        "oiContextLabel": "",
+        "oiCrossExchangeConsensus": null,
+        "oiDelta": null,
+        "oiDeltaPct": null,
+        "oiEvidenceDegraded": false,
+        "oiEvidenceReason": null,
+        "oiExcludedSources": [],
+        "oiReason": null,
+        "oiSourceCoverageChanged": false,
+        "orderPriceUsd": 100000.0,
+        "percentileLevel": null,
+        "persistence": {
+          "persistenceScore": 0.0,
+          "redundantReason": "",
+          "redundantWithPrevious": false,
+          "regimeStability": 1.0,
+          "signalHalfLifeMs": 60000
+        },
+        "priceDeviationFiltered": false,
+        "priceDeviationPct": null,
+        "priceEfficiency": 0.0,
+        "priceEfficiencyVersion": "",
+        "priceMove15sPct": null,
+        "priceMove30sPct": null,
+        "priceMove5sPct": null,
+        "priceMovePct": 0.15,
+        "priceResponseType": "no_clear_response",
+        "priceResponseTypeV2": "no_clear_response",
+        "priceReversalRatio": null,
+        "quantityUnit": "",
+        "readOnly": true,
+        "score": 50,
+        "scoreBreakdown": {
+          "dataQualityScore": 0.0,
+          "directionalStrengthScore": 0.0,
+          "dominantVenueScore": 0.0,
+          "dynamicAnomalyScore": 0.0,
+          "finalScore": 0.0,
+          "multiSourceScore": 0.0,
+          "notionalScore": 0.0,
+          "oiContextScore": 0.0,
+          "penaltyScore": 0.0,
+          "priceResponseScore": 0.0,
+          "volumeScore": 0.0
+        },
+        "semanticMismatch": false,
+        "severity": "medium",
+        "signalLabel": null,
+        "signalLevel": null,
+        "signalType": "aggressive_buy",
+        "sourceRole": "optional",
+        "spotConfirmation": {
+          "coinbasePremiumPct": null,
+          "confirmationType": "confirms_contract_direction",
+          "direction": "buy",
+          "dominance": null,
+          "finalResult": null,
+          "latestSignalAt": 1800001799999,
+          "latestSignalId": null,
+          "netVolumeBtc": null,
+          "score": 80,
+          "severity": null,
+          "signalType": null,
+          "status": "confirmed",
+          "totalVolumeBtc": null
+        },
+        "spotScore": null,
+        "structureInterpretation": "unclear_directional_flow",
+        "sustainedFlow": {
+          "admissionReason": "concentrated_directional_flow",
+          "alignedBinFraction": 1.0,
+          "anomalyPercentile": 99.0,
+          "attribution": "persistent_buy_pressure_unattributed",
+          "baselineBins": 120,
+          "baselineParticipationP95": 0.0,
+          "coverage": 1.0,
+          "expectedBins": 6,
+          "netParticipation": 0.2,
+          "observedBins": 6,
+          "processId": null,
+          "processObservations": 0,
+          "status": "candidate",
+          "version": "sustained_public_flow_v2",
+          "windowSec": 60
+        },
+        "symbol": "BTC",
+        "thresholdProfile": "three_exchange",
+        "thresholdProfileReason": "",
+        "totalNotionalUsd": 70000000.0,
+        "totalVolume": 0.0,
+        "totalVolumeBtc": 700.0,
+        "trajectory": {
+          "actions": [],
+          "aggressivenessCurve": [],
+          "conclusion": "",
+          "durationMs": 0,
+          "endTs": 0,
+          "intent": "unknown",
+          "regimePath": [],
+          "startTs": 0,
+          "stealthProfile": {
+            "crossExchangeDispersion": 0.0,
+            "entropy": 0.0,
+            "fragmentation": 0.0,
+            "gamma": 0.0
+          },
+          "trajectoryId": ""
+        },
+        "ts": 1800001799999,
+        "whaleAction": {
+          "actionType": "unknown",
+          "exchange": "unknown",
+          "priceImpact": 0.0,
+          "symbol": "",
+          "ts": 0,
+          "volume": 0.0
+        },
+        "windowSec": 60
+      },
+      "sourceRows": [
+        {
+          "activeContractSources": [
+            "binance"
+          ],
+          "activeSources": {
+            "activeContractSources": [],
+            "configuredContractSources": [],
+            "contract": [],
+            "eligibleContractSources": [],
+            "spot": [],
+            "thresholdProfile": "",
+            "thresholdProfileReason": ""
+          },
+          "analysisOnly": true,
+          "baseAsset": "",
+          "classificationReasons": [],
+          "classificationVersion": "",
+          "cluster": {
+            "clusterId": "",
+            "dominantIntent": "single_signal",
+            "durationMs": 0,
+            "intensity": 0.0,
+            "priceRangePct": null,
+            "signalCount": 1,
+            "startedAt": 0,
+            "updatedAt": 0
+          },
+          "configuredContractSources": [],
+          "contractScore": null,
+          "currentMarketPriceUsd": null,
+          "dataQuality": 95,
+          "direction": "buy",
+          "discordEligible": false,
+          "discordReason": "candidate",
+          "discordSent": false,
+          "discordSentAt": null,
+          "discordWouldSend": false,
+          "displaySignalType": "",
+          "dominance": 0.2,
+          "dominantVenueNetContributionShare": null,
+          "dynamicBaselineBtc": null,
+          "dynamicMultiple": null,
+          "dynamicThresholdLevel": "",
+          "dynamicThresholds": {
+            "followPct": 0.05,
+            "microVolatilityPct": null,
+            "noFollowPct": 0.02,
+            "strongFollowPct": 0.0,
+            "volatilitySampleCount": 0,
+            "volatilitySource": "",
+            "volatilityStale": false
+          },
+          "eligibleContractSources": [],
+          "eventLifecycle": {
+            "displaySnapshotKind": "",
+            "eventId": "",
+            "flowStartTime": 0,
+            "lastUpdateTime": 0,
+            "latestSnapshot": null,
+            "latestSnapshotTs": 0,
+            "latestWindowVolumeBtc": 0.0,
+            "netOiDeltaBtc": null,
+            "oiAccumulated": 0.0,
+            "peakAbsOiDeltaBtc": null,
+            "peakSnapshot": null,
+            "peakSnapshotTs": 0,
+            "peakWindowVolumeBtc": 0.0,
+            "startTime": 0,
+            "status": "active",
+            "uniqueTurnoverAvailable": false,
+            "uniqueTurnoverBtc": null,
+            "uniqueTurnoverNotionalUsd": null,
+            "uniqueTurnoverReason": null,
+            "updateCount": 0,
+            "volumeAccumulated": 0.0
+          },
+          "eventQuality": {
+            "falseEventFlags": [],
+            "mergeSimilarityScore": 1.0,
+            "qualityScore": 1.0,
+            "valid": true
+          },
+          "evidence": {
+            "degradationReasons": [],
+            "dynamicMultiple": {
+              "state": "missing"
+            },
+            "evidenceDegraded": false,
+            "evidenceReason": null,
+            "funding": {
+              "state": "missing"
+            },
+            "liquidationReason": null,
+            "liquidationStatus": "",
+            "multiExchangeConfirmation": {
+              "state": "missing"
+            },
+            "oi": {
+              "state": "missing"
+            },
+            "percentileLevel": {
+              "state": "missing"
+            }
+          },
+          "exchanges": [
+            {
+              "buyNotionalUsd": 42000000.0,
+              "buyShare": 0.6,
+              "buyVolumeBtc": 420.0,
+              "dominance": 0.2,
+              "exchange": "binance",
+              "netContributionShare": 1.0,
+              "netVolumeBtc": 140.0,
+              "sellNotionalUsd": 28000000.0,
+              "sellShare": 0.4,
+              "sellVolumeBtc": 280.0,
+              "totalNotionalUsd": 70000000.0,
+              "totalVolumeBtc": 700.0,
+              "tradeCount": 120
+            }
+          ],
+          "executionEnabled": false,
+          "finalResult": "candidate",
+          "flowDirection": "balanced",
+          "fundingBias": null,
+          "fundingRate": null,
+          "id": "synthetic-p12-H1-confirmed-prior",
+          "impactGradeState": null,
+          "impactGradeVersion": null,
+          "impactLevel": null,
+          "impactReasonCodes": [],
+          "impactScore": null,
+          "impactZScore": null,
+          "intentConfidence": 0,
+          "isStrongMainForceIntent": false,
+          "legacySignalType": "",
+          "liquidationForce": {
+            "activeZone": "neutral",
+            "cascadeIntensity": 0,
+            "estimatedForcedSizeUsd": 0.0,
+            "flowAttribution": {
+              "dominantDriver": "active_flow_unattributed",
+              "liquidationPct": 0.0,
+              "retailPct": 0.0,
+              "semantics": "participant_identity_unavailable_sampled_liquidations_only",
+              "unknownPct": 1.0,
+              "whalePct": 0.0
+            },
+            "longLiquidationPressure": 0,
+            "priceImpact": {
+              "liquidationCascade": 0.0,
+              "passiveAbsorption": 0.0,
+              "stopLossSweep": 0.0,
+              "whaleImpact": 0.0
+            },
+            "primaryDriver": "active_flow_unattributed",
+            "shortSqueezePressure": 0,
+            "stopHuntProbability": 0,
+            "zones": []
+          },
+          "liquidationLongBtc": 0.0,
+          "liquidationNotionalUsd": 0.0,
+          "liquidationRatio": null,
+          "liquidationShortBtc": 0.0,
+          "liquidationSuspected": false,
+          "mainExchange": "binance",
+          "mainForceScore": null,
+          "marketDriver": {
+            "components": [],
+            "derivativesPressurePct": 0.0,
+            "interpretation": "主导行为证据不足，交易者身份不可识别。",
+            "liquidityForcingPct": 0.0,
+            "marketState": "unknown",
+            "primaryDriver": "active_flow_unattributed",
+            "reflexivityPct": 0.0,
+            "whaleIntentPct": 0.0
+          },
+          "marketType": "perp",
+          "mergedFrom": [],
+          "multiExchangeConfirmed": false,
+          "multiHorizonImpact": null,
+          "netVolume": 0.0,
+          "netVolumeBtc": 140.0,
+          "normalizedStrength": null,
+          "oiAvailable": false,
+          "oiBias": null,
+          "oiChange1mBtc": null,
+          "oiChange5mBtc": null,
+          "oiChangePct": null,
+          "oiConsistentSources": [],
+          "oiContext": "oi_unavailable",
+          "oiContextLabel": "",
+          "oiCrossExchangeConsensus": null,
+          "oiDelta": null,
+          "oiDeltaPct": null,
+          "oiEvidenceDegraded": false,
+          "oiEvidenceReason": null,
+          "oiExcludedSources": [],
+          "oiReason": null,
+          "oiSourceCoverageChanged": false,
+          "orderPriceUsd": 100000.0,
+          "percentileLevel": null,
+          "persistence": {
+            "persistenceScore": 0.0,
+            "redundantReason": "",
+            "redundantWithPrevious": false,
+            "regimeStability": 1.0,
+            "signalHalfLifeMs": 60000
+          },
+          "priceDeviationFiltered": false,
+          "priceDeviationPct": null,
+          "priceEfficiency": 0.0,
+          "priceEfficiencyVersion": "",
+          "priceMove15sPct": null,
+          "priceMove30sPct": null,
+          "priceMove5sPct": null,
+          "priceMovePct": 0.15,
+          "priceResponseType": "no_clear_response",
+          "priceResponseTypeV2": "no_clear_response",
+          "priceReversalRatio": null,
+          "quantityUnit": "",
+          "readOnly": true,
+          "score": 50,
+          "scoreBreakdown": {
+            "dataQualityScore": 0.0,
+            "directionalStrengthScore": 0.0,
+            "dominantVenueScore": 0.0,
+            "dynamicAnomalyScore": 0.0,
+            "finalScore": 0.0,
+            "multiSourceScore": 0.0,
+            "notionalScore": 0.0,
+            "oiContextScore": 0.0,
+            "penaltyScore": 0.0,
+            "priceResponseScore": 0.0,
+            "volumeScore": 0.0
+          },
+          "semanticMismatch": false,
+          "severity": "medium",
+          "signalLabel": null,
+          "signalLevel": null,
+          "signalType": "aggressive_buy",
+          "sourceRole": "optional",
+          "spotConfirmation": {
+            "coinbasePremiumPct": null,
+            "confirmationType": "confirms_contract_direction",
+            "direction": "buy",
+            "dominance": null,
+            "finalResult": null,
+            "latestSignalAt": 1800001739999,
+            "latestSignalId": null,
+            "netVolumeBtc": null,
+            "score": 80,
+            "severity": null,
+            "signalType": null,
+            "status": "confirmed",
+            "totalVolumeBtc": null
+          },
+          "spotScore": null,
+          "structureInterpretation": "unclear_directional_flow",
+          "sustainedFlow": {
+            "admissionReason": "concentrated_directional_flow",
+            "alignedBinFraction": 1.0,
+            "anomalyPercentile": 99.0,
+            "attribution": "persistent_buy_pressure_unattributed",
+            "baselineBins": 120,
+            "baselineParticipationP95": 0.0,
+            "coverage": 1.0,
+            "expectedBins": 6,
+            "netParticipation": 0.2,
+            "observedBins": 6,
+            "processId": null,
+            "processObservations": 0,
+            "status": "candidate",
+            "version": "sustained_public_flow_v2",
+            "windowSec": 60
+          },
+          "symbol": "BTC",
+          "thresholdProfile": "three_exchange",
+          "thresholdProfileReason": "",
+          "totalNotionalUsd": 70000000.0,
+          "totalVolume": 0.0,
+          "totalVolumeBtc": 700.0,
+          "trajectory": {
+            "actions": [],
+            "aggressivenessCurve": [],
+            "conclusion": "",
+            "durationMs": 0,
+            "endTs": 0,
+            "intent": "unknown",
+            "regimePath": [],
+            "startTs": 0,
+            "stealthProfile": {
+              "crossExchangeDispersion": 0.0,
+              "entropy": 0.0,
+              "fragmentation": 0.0,
+              "gamma": 0.0
+            },
+            "trajectoryId": ""
+          },
+          "ts": 1800001739999,
+          "whaleAction": {
+            "actionType": "unknown",
+            "exchange": "unknown",
+            "priceImpact": 0.0,
+            "symbol": "",
+            "ts": 0,
+            "volume": 0.0
+          },
+          "windowSec": 60
+        },
+        {
+          "activeContractSources": [
+            "binance"
+          ],
+          "activeSources": {
+            "activeContractSources": [],
+            "configuredContractSources": [],
+            "contract": [],
+            "eligibleContractSources": [],
+            "spot": [],
+            "thresholdProfile": "",
+            "thresholdProfileReason": ""
+          },
+          "analysisOnly": true,
+          "baseAsset": "",
+          "classificationReasons": [],
+          "classificationVersion": "",
+          "cluster": {
+            "clusterId": "",
+            "dominantIntent": "single_signal",
+            "durationMs": 0,
+            "intensity": 0.0,
+            "priceRangePct": null,
+            "signalCount": 1,
+            "startedAt": 0,
+            "updatedAt": 0
+          },
+          "configuredContractSources": [],
+          "contractScore": null,
+          "currentMarketPriceUsd": null,
+          "dataQuality": 95,
+          "direction": "buy",
+          "discordEligible": false,
+          "discordReason": "candidate",
+          "discordSent": false,
+          "discordSentAt": null,
+          "discordWouldSend": false,
+          "displaySignalType": "",
+          "dominance": 0.2,
+          "dominantVenueNetContributionShare": null,
+          "dynamicBaselineBtc": null,
+          "dynamicMultiple": null,
+          "dynamicThresholdLevel": "",
+          "dynamicThresholds": {
+            "followPct": 0.05,
+            "microVolatilityPct": null,
+            "noFollowPct": 0.02,
+            "strongFollowPct": 0.0,
+            "volatilitySampleCount": 0,
+            "volatilitySource": "",
+            "volatilityStale": false
+          },
+          "eligibleContractSources": [],
+          "eventLifecycle": {
+            "displaySnapshotKind": "",
+            "eventId": "",
+            "flowStartTime": 0,
+            "lastUpdateTime": 0,
+            "latestSnapshot": null,
+            "latestSnapshotTs": 0,
+            "latestWindowVolumeBtc": 0.0,
+            "netOiDeltaBtc": null,
+            "oiAccumulated": 0.0,
+            "peakAbsOiDeltaBtc": null,
+            "peakSnapshot": null,
+            "peakSnapshotTs": 0,
+            "peakWindowVolumeBtc": 0.0,
+            "startTime": 0,
+            "status": "active",
+            "uniqueTurnoverAvailable": false,
+            "uniqueTurnoverBtc": null,
+            "uniqueTurnoverNotionalUsd": null,
+            "uniqueTurnoverReason": null,
+            "updateCount": 0,
+            "volumeAccumulated": 0.0
+          },
+          "eventQuality": {
+            "falseEventFlags": [],
+            "mergeSimilarityScore": 1.0,
+            "qualityScore": 1.0,
+            "valid": true
+          },
+          "evidence": {
+            "degradationReasons": [],
+            "dynamicMultiple": {
+              "state": "missing"
+            },
+            "evidenceDegraded": false,
+            "evidenceReason": null,
+            "funding": {
+              "state": "missing"
+            },
+            "liquidationReason": null,
+            "liquidationStatus": "",
+            "multiExchangeConfirmation": {
+              "state": "missing"
+            },
+            "oi": {
+              "state": "missing"
+            },
+            "percentileLevel": {
+              "state": "missing"
+            }
+          },
+          "exchanges": [
+            {
+              "buyNotionalUsd": 42000000.0,
+              "buyShare": 0.6,
+              "buyVolumeBtc": 420.0,
+              "dominance": 0.2,
+              "exchange": "binance",
+              "netContributionShare": 1.0,
+              "netVolumeBtc": 140.0,
+              "sellNotionalUsd": 28000000.0,
+              "sellShare": 0.4,
+              "sellVolumeBtc": 280.0,
+              "totalNotionalUsd": 70000000.0,
+              "totalVolumeBtc": 700.0,
+              "tradeCount": 120
+            }
+          ],
+          "executionEnabled": false,
+          "finalResult": "candidate",
+          "flowDirection": "balanced",
+          "fundingBias": null,
+          "fundingRate": null,
+          "id": "synthetic-p12-H1-confirmed",
+          "impactGradeState": null,
+          "impactGradeVersion": null,
+          "impactLevel": null,
+          "impactReasonCodes": [],
+          "impactScore": null,
+          "impactZScore": null,
+          "intentConfidence": 0,
+          "isStrongMainForceIntent": false,
+          "legacySignalType": "",
+          "liquidationForce": {
+            "activeZone": "neutral",
+            "cascadeIntensity": 0,
+            "estimatedForcedSizeUsd": 0.0,
+            "flowAttribution": {
+              "dominantDriver": "active_flow_unattributed",
+              "liquidationPct": 0.0,
+              "retailPct": 0.0,
+              "semantics": "participant_identity_unavailable_sampled_liquidations_only",
+              "unknownPct": 1.0,
+              "whalePct": 0.0
+            },
+            "longLiquidationPressure": 0,
+            "priceImpact": {
+              "liquidationCascade": 0.0,
+              "passiveAbsorption": 0.0,
+              "stopLossSweep": 0.0,
+              "whaleImpact": 0.0
+            },
+            "primaryDriver": "active_flow_unattributed",
+            "shortSqueezePressure": 0,
+            "stopHuntProbability": 0,
+            "zones": []
+          },
+          "liquidationLongBtc": 0.0,
+          "liquidationNotionalUsd": 0.0,
+          "liquidationRatio": null,
+          "liquidationShortBtc": 0.0,
+          "liquidationSuspected": false,
+          "mainExchange": "binance",
+          "mainForceScore": null,
+          "marketDriver": {
+            "components": [],
+            "derivativesPressurePct": 0.0,
+            "interpretation": "主导行为证据不足，交易者身份不可识别。",
+            "liquidityForcingPct": 0.0,
+            "marketState": "unknown",
+            "primaryDriver": "active_flow_unattributed",
+            "reflexivityPct": 0.0,
+            "whaleIntentPct": 0.0
+          },
+          "marketType": "perp",
+          "mergedFrom": [],
+          "multiExchangeConfirmed": false,
+          "multiHorizonImpact": null,
+          "netVolume": 0.0,
+          "netVolumeBtc": 140.0,
+          "normalizedStrength": null,
+          "oiAvailable": false,
+          "oiBias": null,
+          "oiChange1mBtc": null,
+          "oiChange5mBtc": null,
+          "oiChangePct": null,
+          "oiConsistentSources": [],
+          "oiContext": "oi_unavailable",
+          "oiContextLabel": "",
+          "oiCrossExchangeConsensus": null,
+          "oiDelta": null,
+          "oiDeltaPct": null,
+          "oiEvidenceDegraded": false,
+          "oiEvidenceReason": null,
+          "oiExcludedSources": [],
+          "oiReason": null,
+          "oiSourceCoverageChanged": false,
+          "orderPriceUsd": 100000.0,
+          "percentileLevel": null,
+          "persistence": {
+            "persistenceScore": 0.0,
+            "redundantReason": "",
+            "redundantWithPrevious": false,
+            "regimeStability": 1.0,
+            "signalHalfLifeMs": 60000
+          },
+          "priceDeviationFiltered": false,
+          "priceDeviationPct": null,
+          "priceEfficiency": 0.0,
+          "priceEfficiencyVersion": "",
+          "priceMove15sPct": null,
+          "priceMove30sPct": null,
+          "priceMove5sPct": null,
+          "priceMovePct": 0.15,
+          "priceResponseType": "no_clear_response",
+          "priceResponseTypeV2": "no_clear_response",
+          "priceReversalRatio": null,
+          "quantityUnit": "",
+          "readOnly": true,
+          "score": 50,
+          "scoreBreakdown": {
+            "dataQualityScore": 0.0,
+            "directionalStrengthScore": 0.0,
+            "dominantVenueScore": 0.0,
+            "dynamicAnomalyScore": 0.0,
+            "finalScore": 0.0,
+            "multiSourceScore": 0.0,
+            "notionalScore": 0.0,
+            "oiContextScore": 0.0,
+            "penaltyScore": 0.0,
+            "priceResponseScore": 0.0,
+            "volumeScore": 0.0
+          },
+          "semanticMismatch": false,
+          "severity": "medium",
+          "signalLabel": null,
+          "signalLevel": null,
+          "signalType": "aggressive_buy",
+          "sourceRole": "optional",
+          "spotConfirmation": {
+            "coinbasePremiumPct": null,
+            "confirmationType": "confirms_contract_direction",
+            "direction": "buy",
+            "dominance": null,
+            "finalResult": null,
+            "latestSignalAt": 1800001799999,
+            "latestSignalId": null,
+            "netVolumeBtc": null,
+            "score": 80,
+            "severity": null,
+            "signalType": null,
+            "status": "confirmed",
+            "totalVolumeBtc": null
+          },
+          "spotScore": null,
+          "structureInterpretation": "unclear_directional_flow",
+          "sustainedFlow": {
+            "admissionReason": "concentrated_directional_flow",
+            "alignedBinFraction": 1.0,
+            "anomalyPercentile": 99.0,
+            "attribution": "persistent_buy_pressure_unattributed",
+            "baselineBins": 120,
+            "baselineParticipationP95": 0.0,
+            "coverage": 1.0,
+            "expectedBins": 6,
+            "netParticipation": 0.2,
+            "observedBins": 6,
+            "processId": null,
+            "processObservations": 0,
+            "status": "candidate",
+            "version": "sustained_public_flow_v2",
+            "windowSec": 60
+          },
+          "symbol": "BTC",
+          "thresholdProfile": "three_exchange",
+          "thresholdProfileReason": "",
+          "totalNotionalUsd": 70000000.0,
+          "totalVolume": 0.0,
+          "totalVolumeBtc": 700.0,
+          "trajectory": {
+            "actions": [],
+            "aggressivenessCurve": [],
+            "conclusion": "",
+            "durationMs": 0,
+            "endTs": 0,
+            "intent": "unknown",
+            "regimePath": [],
+            "startTs": 0,
+            "stealthProfile": {
+              "crossExchangeDispersion": 0.0,
+              "entropy": 0.0,
+              "fragmentation": 0.0,
+              "gamma": 0.0
+            },
+            "trajectoryId": ""
+          },
+          "ts": 1800001799999,
+          "whaleAction": {
+            "actionType": "unknown",
+            "exchange": "unknown",
+            "priceImpact": 0.0,
+            "symbol": "",
+            "ts": 0,
+            "volume": 0.0
+          },
+          "windowSec": 60
+        }
+      ],
+      "synthetic": true,
+      "verification": {
+        "actualSourceQualified": true,
+        "legacyParentUnchanged": true,
+        "sourceProcessWindowIdentityMatched": true,
+        "typedSerdeRoundtrip": true
+      }
+    },
+    {
+      "clock": {
+        "eventAtMs": 1800001799999,
+        "evidenceCutoffMs": 1800001807000,
+        "observedAtMs": 1800001807000,
+        "researchCollectionAnchorMs": 1800001807000,
+        "sourceKnownAtMs": 1800001805000,
+        "windowEndMs": 1800001800000,
+        "windowStartMs": 1800001740000
+      },
+      "construction": "synthetic_moderate_source_passes_actual_sustained_admission",
+      "context": {
+        "behavior": "persistent_buy_pressure",
+        "behaviorConfirmedAtMs": null,
+        "behaviorExplanation": {
+          "availability": "available",
+          "conflicts": [],
+          "evidenceCutoffMs": 1800001807000,
+          "evidenceScope": "latest_frozen_source_window",
+          "hypotheses": [
+            {
+              "alignedResponseBps": 10.0,
+              "alternatives": [
+                "actor_position_and_causality_unknown"
+              ],
+              "conflicts": [],
+              "id": "H1",
+              "missing": [
+                "same_venue_frozen_range_acceptance_unavailable",
+                "protocol_continuity_unknown"
+              ],
+              "passive": null,
+              "persistence": {
+                "alignedBinFraction": 1.0,
+                "expectedBins": 6,
+                "netParticipation": 0.2,
+                "observedBins": 6
+              },
+              "priceBasis": "binance_perp_last",
+              "priceState": "same_direction",
+              "quantityBasis": "q",
+              "returnConvention": "simple_bps",
+              "side": "active_buy",
+              "sourceState": "established",
+              "support": [
+                "sustained_active_pressure_observed"
+              ]
+            },
+            {
+              "alignedResponseBps": null,
+              "alternatives": [
+                "actor_position_and_causality_unknown"
+              ],
+              "conflicts": [],
+              "id": "H2",
+              "missing": [
+                "paired_normal_execution_not_retained_or_qualified_at_cutoff",
+                "raw_pair_replay_unavailable",
+                "opposite_passive_side_not_observed_in_latest_source",
+                "same_venue_response_unavailable",
+                "same_venue_frozen_range_acceptance_unavailable",
+                "protocol_continuity_unknown"
+              ],
+              "passive": null,
+              "persistence": null,
+              "priceBasis": "unknown",
+              "priceState": "unknown",
+              "quantityBasis": "unknown",
+              "returnConvention": "unknown",
+              "side": "unknown",
+              "sourceState": "missing",
+              "support": []
+            }
+          ],
+          "missing": [
+            "historical_source_pairing_detail_not_projected"
+          ],
+          "processConfirmed": false,
+          "processEvidenceScope": "existing_process_summary",
+          "processPriceBasis": "monitor_btc_composite_mid",
+          "sameVenueAcceptanceProven": false,
+          "schemaVersion": "cwm_behavior_explanation_v1",
+          "sourceAdmitted": true,
+          "sourceEventId": "synthetic-p12-H1-waiting",
+          "sourceKnownAtMs": 1800001805000,
+          "sourcePriceAccepted": true,
+          "sourceQualified": true,
+          "sourceQuality": true,
+          "support": [
+            "independent_closed_source_windows",
+            "measured_signed_event_price_passes_declared_dynamic_threshold",
+            "current_closed_price_accepts_observed_direction"
+          ],
+          "timing": {
+            "confirmationDelayMs": null,
+            "priceBasis": "monitor_btc_composite_mid",
+            "priceChangeBps": null,
+            "priceChangeUsd": null,
+            "reasonCodes": [
+              "confirmation_anchor_pending"
+            ],
+            "returnConvention": "simple_bps"
+          },
+          "validationStatus": "unvalidated",
+          "windowEndMs": 1800001800000,
+          "windowStartMs": 1800001740000
+        },
+        "behaviorStage": "waiting",
+        "canonicalGrade": "A",
+        "caseId": "cwm-execution-v2:cwm-behavior:BTC:persistent_buy_pressure:1800001800000",
+        "confirmationPrice": {
+          "reasonCodes": [
+            "confirmation_reference_not_observed"
+          ],
+          "receivedAtMs": null,
+          "source": "",
+          "sourceAtMs": null,
+          "status": "unavailable",
+          "unit": "USD",
+          "value": null
+        },
+        "confluence": {
+          "contradictingEvidence": [],
+          "coverageSemantics": "observed_sources_not_total_market_coverage",
+          "funding": {
+            "reasonCodes": [
+              "funding_kind_and_period_not_preserved"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "rate",
+            "value": null
+          },
+          "fundingDetails": [],
+          "fundingSources": [],
+          "leadLagStatus": "unknown",
+          "liquidationSampleBtc": {
+            "reasonCodes": [
+              "sampled_liquidation_scope_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "BTC",
+            "value": null
+          },
+          "missingReasons": [
+            "source_clock_offset_and_network_latency_not_estimated",
+            "oi_does_not_identify_actor_or_open_long_short",
+            "aligned_spot_flow_missing"
+          ],
+          "oi": {
+            "reasonCodes": [
+              "per_source_oi_units_or_contract_conversion_not_comparable"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "BTC",
+            "value": null
+          },
+          "oiDetails": [],
+          "oiSources": [],
+          "sources": [
+            {
+              "activityCoverage": 1.0,
+              "direction": "bullish",
+              "knownAtMs": 1800001805000,
+              "market": "perp",
+              "netNotionalUsd": 14000000.0,
+              "pricePath": {
+                "basis": "last_executed_trade_price",
+                "end": {
+                  "activationFenceMs": 1800001805000,
+                  "boundaryDistanceMs": 0,
+                  "eventAtMs": 1800001800000,
+                  "observedAtMs": 1800001800002,
+                  "price": 100100.0,
+                  "receivedAtMs": 1800001800001,
+                  "sampleCommitWitnessAtMs": 1800001800003,
+                  "transactionAtMs": 1800001800000
+                },
+                "expectedNativeSlots": 24,
+                "market": "perp",
+                "maxNativeGapMs": 2500,
+                "nativeSlotCoverage": 1.0,
+                "observedNativeSlots": 24,
+                "priceEligibility": "validated_aggtrade_including_zero_normal_quantity",
+                "responseBps": {
+                  "reasonCodes": [],
+                  "receivedAtMs": 1800001805000,
+                  "source": "binance_perp_last_price_basis_not_mid",
+                  "sourceAtMs": 1800001800000,
+                  "status": "available",
+                  "unit": "bps",
+                  "value": 10.0
+                },
+                "returnConvention": "simple_bps",
+                "samplingSemantics": "synthetic_endpoint_contract_not_raw_pair_replay",
+                "start": {
+                  "activationFenceMs": 1800001745000,
+                  "boundaryDistanceMs": 0,
+                  "eventAtMs": 1800001740000,
+                  "observedAtMs": 1800001740002,
+                  "price": 100000.0,
+                  "receivedAtMs": 1800001740001,
+                  "sampleCommitWitnessAtMs": 1800001740003,
+                  "transactionAtMs": 1800001740000
+                },
+                "venue": "binance",
+                "windowEndAtMs": 1800001800000,
+                "windowStartAtMs": 1800001740000
+              },
+              "priceResponseBps": {
+                "reasonCodes": [],
+                "receivedAtMs": 1800001805000,
+                "source": "binance_perp_last_price_basis_not_mid",
+                "sourceAtMs": 1800001800000,
+                "status": "available",
+                "unit": "bps",
+                "value": 10.0
+              },
+              "reasonCodes": [
+                "stored_version_known_time_not_original_network_receipt",
+                "activity_slot_coverage_not_feed_completeness"
+              ],
+              "sourceAtMs": 1800001800000,
+              "status": "available",
+              "venue": "binance",
+              "windowEndAtMs": 1800001800000,
+              "windowStartAtMs": 1800001740000
+            }
+          ],
+          "status": "unavailable",
+          "supportingEvidence": []
+        },
+        "currentPriceValidation": "accepted",
+        "deliveryAckAtMs": null,
+        "deliveryReferencePrice": {
+          "reasonCodes": [
+            "no_verified_real_delivery_ack"
+          ],
+          "receivedAtMs": null,
+          "source": "",
+          "sourceAtMs": null,
+          "status": "unavailable",
+          "unit": "USD",
+          "value": null
+        },
+        "direction": "unknown",
+        "evaluationSummary": null,
+        "eventAtMs": 1800001799999,
+        "executionProcessId": "cwm-execution-v2:cwm-behavior:BTC:persistent_buy_pressure:1800001800000",
+        "expiresAtMs": 1800001817000,
+        "firstSeenAtMs": 1800001805000,
+        "firstSeenPrice": {
+          "reasonCodes": [],
+          "receivedAtMs": 1800001805000,
+          "source": "monitor_btc_composite_mid",
+          "sourceAtMs": 1800001805000,
+          "status": "available",
+          "unit": "USD",
+          "value": 100400.0
+        },
+        "gradeProcessId": "synthetic-p12-grade-H1-waiting",
+        "invalidation": {
+          "boundary": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001807000,
+            "source": "monitor_btc_composite_mid",
+            "sourceAtMs": 1800001740000,
+            "status": "available",
+            "unit": "USD",
+            "value": 99950.0
+          },
+          "criteria": [
+            "two_closed_15s_medians_cross_actual_adverse_boundary",
+            "observed_break_then_two_closed_reentry_medians"
+          ],
+          "semantics": "existing_v2_two_closed_15s_medians_with_actual_dynamic_buffer;reentry_only_after_observed_break",
+          "status": "unconfirmed"
+        },
+        "messageUpdate": {
+          "observedAtMs": null,
+          "status": "unavailable",
+          "updatedAtMs": null
+        },
+        "missingReasons": [
+          "oi_unavailable_position_attribution_unknown",
+          "two_nonoverlapping_supported_windows_or_15_closed_minutes",
+          "temporally_adjacent_qualified_source_windows_or_15_closed_minutes",
+          "source_network_receipt_unknown_first_context_observation_used"
+        ],
+        "opportunity": {
+          "costAdjustedDistance": {
+            "reasonCodes": [
+              "versioned_execution_costs_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "currentOpposingTarget": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "distanceToInvalidation": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "distanceToOpposingZone": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "firstFrozenTarget": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "movedSinceFirstSeen": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001807000,
+            "source": "frozen_composite_structure_geometry",
+            "sourceAtMs": 1800001807000,
+            "status": "available",
+            "unit": "USD",
+            "value": 0.0
+          },
+          "progressToFrozenZone": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "ratio",
+            "value": null
+          },
+          "reasonCodes": [
+            "opposing_zone_or_causally_proven_buffered_invalidation_missing"
+          ],
+          "state": "insufficient_evidence",
+          "structuralRatio": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "ratio",
+            "value": null
+          }
+        },
+        "pressure": {
+          "aggressiveBuyBtc": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "BTC",
+            "value": 420.0
+          },
+          "aggressiveBuyNotionalUsd": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "USD",
+            "value": 42000000.0
+          },
+          "aggressiveSellBtc": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "BTC",
+            "value": 280.0
+          },
+          "aggressiveSellNotionalUsd": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "USD",
+            "value": 28000000.0
+          },
+          "alignedResponseBps": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q+monitor_btc_composite_mid",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "bps",
+            "value": 5.977882015219798
+          },
+          "baselineMedianResponse": {
+            "reasonCodes": [
+              "aligned_window_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "bps_per_million_USD",
+            "value": null
+          },
+          "baselinePercentile": {
+            "reasonCodes": [
+              "fewer_than_200_independent_prior_same_scope_windows"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "insufficient_samples",
+            "unit": "percentile",
+            "value": null
+          },
+          "baselineSamples": 0,
+          "imbalance": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "ratio",
+            "value": 0.2
+          },
+          "interpretation": "observed_aligned_response",
+          "netNotionalUsd": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "USD",
+            "value": 14000000.0
+          },
+          "priceMoveBps": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q+monitor_btc_composite_mid",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "bps",
+            "value": 5.977882015219798
+          },
+          "responsePerMillionNet": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q+monitor_btc_composite_mid",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "bps_per_million_USD",
+            "value": 0.42699157251569986
+          },
+          "returnConvention": "log_bps",
+          "windowSec": 60
+        },
+        "receiptOutcomes": [],
+        "sourceEventId": "synthetic-p12-H1-waiting",
+        "sourceKnownAtMs": 1800001805000,
+        "structure": {
+          "currentPrice": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001807000,
+            "source": "monitor_btc_composite_mid",
+            "sourceAtMs": 1800001807000,
+            "status": "available",
+            "unit": "USD",
+            "value": 100400.0
+          },
+          "missingReasons": [
+            "price_level_history_insufficient",
+            "closed_utc_300s_composite_path_incomplete",
+            "closed_utc_900s_composite_path_incomplete",
+            "closed_utc_3600s_composite_path_incomplete",
+            "closed_utc_86400s_composite_path_incomplete"
+          ],
+          "priceValidationStatus": "accepted",
+          "v2BoundaryProven": true,
+          "volumeProfileStatus": "price_level_history_insufficient",
+          "vwap": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q_executed_sum_pq_over_sum_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "USD",
+            "value": 100000.0
+          },
+          "zones": [
+            {
+              "frozenAtMs": 1800001740000,
+              "kind": "prior_60s_median_low",
+              "knownAtMs": 1800001740000,
+              "lowerUsd": 100000.0,
+              "sampling": {
+                "coverage": 1.0,
+                "expectedSlots": 24,
+                "maxGapMs": 1000,
+                "observedSamples": 60,
+                "observedSlots": 24,
+                "slotMs": 2500
+              },
+              "source": "monitor_btc_composite_mid",
+              "sourceAtMs": 1800001740000,
+              "upperUsd": 100000.0,
+              "windowSec": 60
+            },
+            {
+              "frozenAtMs": 1800001740000,
+              "kind": "prior_60s_median_high",
+              "knownAtMs": 1800001740000,
+              "lowerUsd": 100000.0,
+              "sampling": {
+                "coverage": 1.0,
+                "expectedSlots": 24,
+                "maxGapMs": 1000,
+                "observedSamples": 60,
+                "observedSlots": 24,
+                "slotMs": 2500
+              },
+              "source": "monitor_btc_composite_mid",
+              "sourceAtMs": 1800001740000,
+              "upperUsd": 100000.0,
+              "windowSec": 60
+            }
+          ]
+        },
+        "timeline": []
+      },
+      "gradeAnchor": {
+        "canonicalGrade": "A",
+        "causalCutoffMs": 1800001800000,
+        "gradeProcessId": "synthetic-p12-grade-H1-waiting",
+        "provenance": "test_only_typed_GradeAssociation_validated_by_ContextInputs_and_projected_by_build_snapshot_with_source",
+        "sourceEventId": "synthetic-p12-H1-waiting",
+        "synthetic": true
+      },
+      "id": "H1_waiting",
+      "source": {
+        "activeContractSources": [
+          "binance"
+        ],
+        "activeSources": {
+          "activeContractSources": [],
+          "configuredContractSources": [],
+          "contract": [],
+          "eligibleContractSources": [],
+          "spot": [],
+          "thresholdProfile": "",
+          "thresholdProfileReason": ""
+        },
+        "analysisOnly": true,
+        "baseAsset": "",
+        "classificationReasons": [],
+        "classificationVersion": "",
+        "cluster": {
+          "clusterId": "",
+          "dominantIntent": "single_signal",
+          "durationMs": 0,
+          "intensity": 0.0,
+          "priceRangePct": null,
+          "signalCount": 1,
+          "startedAt": 0,
+          "updatedAt": 0
+        },
+        "configuredContractSources": [],
+        "contractScore": null,
+        "currentMarketPriceUsd": null,
+        "dataQuality": 95,
+        "direction": "buy",
+        "discordEligible": false,
+        "discordReason": "candidate",
+        "discordSent": false,
+        "discordSentAt": null,
+        "discordWouldSend": false,
+        "displaySignalType": "",
+        "dominance": 0.2,
+        "dominantVenueNetContributionShare": null,
+        "dynamicBaselineBtc": null,
+        "dynamicMultiple": null,
+        "dynamicThresholdLevel": "",
+        "dynamicThresholds": {
+          "followPct": 0.05,
+          "microVolatilityPct": null,
+          "noFollowPct": 0.02,
+          "strongFollowPct": 0.0,
+          "volatilitySampleCount": 0,
+          "volatilitySource": "",
+          "volatilityStale": false
+        },
+        "eligibleContractSources": [],
+        "eventLifecycle": {
+          "displaySnapshotKind": "",
+          "eventId": "",
+          "flowStartTime": 0,
+          "lastUpdateTime": 0,
+          "latestSnapshot": null,
+          "latestSnapshotTs": 0,
+          "latestWindowVolumeBtc": 0.0,
+          "netOiDeltaBtc": null,
+          "oiAccumulated": 0.0,
+          "peakAbsOiDeltaBtc": null,
+          "peakSnapshot": null,
+          "peakSnapshotTs": 0,
+          "peakWindowVolumeBtc": 0.0,
+          "startTime": 0,
+          "status": "active",
+          "uniqueTurnoverAvailable": false,
+          "uniqueTurnoverBtc": null,
+          "uniqueTurnoverNotionalUsd": null,
+          "uniqueTurnoverReason": null,
+          "updateCount": 0,
+          "volumeAccumulated": 0.0
+        },
+        "eventQuality": {
+          "falseEventFlags": [],
+          "mergeSimilarityScore": 1.0,
+          "qualityScore": 1.0,
+          "valid": true
+        },
+        "evidence": {
+          "degradationReasons": [],
+          "dynamicMultiple": {
+            "state": "missing"
+          },
+          "evidenceDegraded": false,
+          "evidenceReason": null,
+          "funding": {
+            "state": "missing"
+          },
+          "liquidationReason": null,
+          "liquidationStatus": "",
+          "multiExchangeConfirmation": {
+            "state": "missing"
+          },
+          "oi": {
+            "state": "missing"
+          },
+          "percentileLevel": {
+            "state": "missing"
+          }
+        },
+        "exchanges": [
+          {
+            "buyNotionalUsd": 42000000.0,
+            "buyShare": 0.6,
+            "buyVolumeBtc": 420.0,
+            "dominance": 0.2,
+            "exchange": "binance",
+            "netContributionShare": 1.0,
+            "netVolumeBtc": 140.0,
+            "sellNotionalUsd": 28000000.0,
+            "sellShare": 0.4,
+            "sellVolumeBtc": 280.0,
+            "totalNotionalUsd": 70000000.0,
+            "totalVolumeBtc": 700.0,
+            "tradeCount": 120
+          }
+        ],
+        "executionEnabled": false,
+        "finalResult": "candidate",
+        "flowDirection": "balanced",
+        "fundingBias": null,
+        "fundingRate": null,
+        "id": "synthetic-p12-H1-waiting",
+        "impactGradeState": null,
+        "impactGradeVersion": null,
+        "impactLevel": null,
+        "impactReasonCodes": [],
+        "impactScore": null,
+        "impactZScore": null,
+        "intentConfidence": 0,
+        "isStrongMainForceIntent": false,
+        "legacySignalType": "",
+        "liquidationForce": {
+          "activeZone": "neutral",
+          "cascadeIntensity": 0,
+          "estimatedForcedSizeUsd": 0.0,
+          "flowAttribution": {
+            "dominantDriver": "active_flow_unattributed",
+            "liquidationPct": 0.0,
+            "retailPct": 0.0,
+            "semantics": "participant_identity_unavailable_sampled_liquidations_only",
+            "unknownPct": 1.0,
+            "whalePct": 0.0
+          },
+          "longLiquidationPressure": 0,
+          "priceImpact": {
+            "liquidationCascade": 0.0,
+            "passiveAbsorption": 0.0,
+            "stopLossSweep": 0.0,
+            "whaleImpact": 0.0
+          },
+          "primaryDriver": "active_flow_unattributed",
+          "shortSqueezePressure": 0,
+          "stopHuntProbability": 0,
+          "zones": []
+        },
+        "liquidationLongBtc": 0.0,
+        "liquidationNotionalUsd": 0.0,
+        "liquidationRatio": null,
+        "liquidationShortBtc": 0.0,
+        "liquidationSuspected": false,
+        "mainExchange": "binance",
+        "mainForceScore": null,
+        "marketDriver": {
+          "components": [],
+          "derivativesPressurePct": 0.0,
+          "interpretation": "主导行为证据不足，交易者身份不可识别。",
+          "liquidityForcingPct": 0.0,
+          "marketState": "unknown",
+          "primaryDriver": "active_flow_unattributed",
+          "reflexivityPct": 0.0,
+          "whaleIntentPct": 0.0
+        },
+        "marketType": "perp",
+        "mergedFrom": [],
+        "multiExchangeConfirmed": false,
+        "multiHorizonImpact": null,
+        "netVolume": 0.0,
+        "netVolumeBtc": 140.0,
+        "normalizedStrength": null,
+        "oiAvailable": false,
+        "oiBias": null,
+        "oiChange1mBtc": null,
+        "oiChange5mBtc": null,
+        "oiChangePct": null,
+        "oiConsistentSources": [],
+        "oiContext": "oi_unavailable",
+        "oiContextLabel": "",
+        "oiCrossExchangeConsensus": null,
+        "oiDelta": null,
+        "oiDeltaPct": null,
+        "oiEvidenceDegraded": false,
+        "oiEvidenceReason": null,
+        "oiExcludedSources": [],
+        "oiReason": null,
+        "oiSourceCoverageChanged": false,
+        "orderPriceUsd": 100000.0,
+        "percentileLevel": null,
+        "persistence": {
+          "persistenceScore": 0.0,
+          "redundantReason": "",
+          "redundantWithPrevious": false,
+          "regimeStability": 1.0,
+          "signalHalfLifeMs": 60000
+        },
+        "priceDeviationFiltered": false,
+        "priceDeviationPct": null,
+        "priceEfficiency": 0.0,
+        "priceEfficiencyVersion": "",
+        "priceMove15sPct": null,
+        "priceMove30sPct": null,
+        "priceMove5sPct": null,
+        "priceMovePct": 0.15,
+        "priceResponseType": "no_clear_response",
+        "priceResponseTypeV2": "no_clear_response",
+        "priceReversalRatio": null,
+        "quantityUnit": "",
+        "readOnly": true,
+        "score": 50,
+        "scoreBreakdown": {
+          "dataQualityScore": 0.0,
+          "directionalStrengthScore": 0.0,
+          "dominantVenueScore": 0.0,
+          "dynamicAnomalyScore": 0.0,
+          "finalScore": 0.0,
+          "multiSourceScore": 0.0,
+          "notionalScore": 0.0,
+          "oiContextScore": 0.0,
+          "penaltyScore": 0.0,
+          "priceResponseScore": 0.0,
+          "volumeScore": 0.0
+        },
+        "semanticMismatch": false,
+        "severity": "medium",
+        "signalLabel": null,
+        "signalLevel": null,
+        "signalType": "aggressive_buy",
+        "sourceRole": "optional",
+        "spotConfirmation": {
+          "coinbasePremiumPct": null,
+          "confirmationType": "confirms_contract_direction",
+          "direction": "buy",
+          "dominance": null,
+          "finalResult": null,
+          "latestSignalAt": 1800001799999,
+          "latestSignalId": null,
+          "netVolumeBtc": null,
+          "score": 80,
+          "severity": null,
+          "signalType": null,
+          "status": "confirmed",
+          "totalVolumeBtc": null
+        },
+        "spotScore": null,
+        "structureInterpretation": "unclear_directional_flow",
+        "sustainedFlow": {
+          "admissionReason": "concentrated_directional_flow",
+          "alignedBinFraction": 1.0,
+          "anomalyPercentile": 99.0,
+          "attribution": "persistent_buy_pressure_unattributed",
+          "baselineBins": 120,
+          "baselineParticipationP95": 0.0,
+          "coverage": 1.0,
+          "expectedBins": 6,
+          "netParticipation": 0.2,
+          "observedBins": 6,
+          "processId": null,
+          "processObservations": 0,
+          "status": "candidate",
+          "version": "sustained_public_flow_v2",
+          "windowSec": 60
+        },
+        "symbol": "BTC",
+        "thresholdProfile": "three_exchange",
+        "thresholdProfileReason": "",
+        "totalNotionalUsd": 70000000.0,
+        "totalVolume": 0.0,
+        "totalVolumeBtc": 700.0,
+        "trajectory": {
+          "actions": [],
+          "aggressivenessCurve": [],
+          "conclusion": "",
+          "durationMs": 0,
+          "endTs": 0,
+          "intent": "unknown",
+          "regimePath": [],
+          "startTs": 0,
+          "stealthProfile": {
+            "crossExchangeDispersion": 0.0,
+            "entropy": 0.0,
+            "fragmentation": 0.0,
+            "gamma": 0.0
+          },
+          "trajectoryId": ""
+        },
+        "ts": 1800001799999,
+        "whaleAction": {
+          "actionType": "unknown",
+          "exchange": "unknown",
+          "priceImpact": 0.0,
+          "symbol": "",
+          "ts": 0,
+          "volume": 0.0
+        },
+        "windowSec": 60
+      },
+      "sourceRows": [
+        {
+          "activeContractSources": [
+            "binance"
+          ],
+          "activeSources": {
+            "activeContractSources": [],
+            "configuredContractSources": [],
+            "contract": [],
+            "eligibleContractSources": [],
+            "spot": [],
+            "thresholdProfile": "",
+            "thresholdProfileReason": ""
+          },
+          "analysisOnly": true,
+          "baseAsset": "",
+          "classificationReasons": [],
+          "classificationVersion": "",
+          "cluster": {
+            "clusterId": "",
+            "dominantIntent": "single_signal",
+            "durationMs": 0,
+            "intensity": 0.0,
+            "priceRangePct": null,
+            "signalCount": 1,
+            "startedAt": 0,
+            "updatedAt": 0
+          },
+          "configuredContractSources": [],
+          "contractScore": null,
+          "currentMarketPriceUsd": null,
+          "dataQuality": 95,
+          "direction": "buy",
+          "discordEligible": false,
+          "discordReason": "candidate",
+          "discordSent": false,
+          "discordSentAt": null,
+          "discordWouldSend": false,
+          "displaySignalType": "",
+          "dominance": 0.2,
+          "dominantVenueNetContributionShare": null,
+          "dynamicBaselineBtc": null,
+          "dynamicMultiple": null,
+          "dynamicThresholdLevel": "",
+          "dynamicThresholds": {
+            "followPct": 0.05,
+            "microVolatilityPct": null,
+            "noFollowPct": 0.02,
+            "strongFollowPct": 0.0,
+            "volatilitySampleCount": 0,
+            "volatilitySource": "",
+            "volatilityStale": false
+          },
+          "eligibleContractSources": [],
+          "eventLifecycle": {
+            "displaySnapshotKind": "",
+            "eventId": "",
+            "flowStartTime": 0,
+            "lastUpdateTime": 0,
+            "latestSnapshot": null,
+            "latestSnapshotTs": 0,
+            "latestWindowVolumeBtc": 0.0,
+            "netOiDeltaBtc": null,
+            "oiAccumulated": 0.0,
+            "peakAbsOiDeltaBtc": null,
+            "peakSnapshot": null,
+            "peakSnapshotTs": 0,
+            "peakWindowVolumeBtc": 0.0,
+            "startTime": 0,
+            "status": "active",
+            "uniqueTurnoverAvailable": false,
+            "uniqueTurnoverBtc": null,
+            "uniqueTurnoverNotionalUsd": null,
+            "uniqueTurnoverReason": null,
+            "updateCount": 0,
+            "volumeAccumulated": 0.0
+          },
+          "eventQuality": {
+            "falseEventFlags": [],
+            "mergeSimilarityScore": 1.0,
+            "qualityScore": 1.0,
+            "valid": true
+          },
+          "evidence": {
+            "degradationReasons": [],
+            "dynamicMultiple": {
+              "state": "missing"
+            },
+            "evidenceDegraded": false,
+            "evidenceReason": null,
+            "funding": {
+              "state": "missing"
+            },
+            "liquidationReason": null,
+            "liquidationStatus": "",
+            "multiExchangeConfirmation": {
+              "state": "missing"
+            },
+            "oi": {
+              "state": "missing"
+            },
+            "percentileLevel": {
+              "state": "missing"
+            }
+          },
+          "exchanges": [
+            {
+              "buyNotionalUsd": 42000000.0,
+              "buyShare": 0.6,
+              "buyVolumeBtc": 420.0,
+              "dominance": 0.2,
+              "exchange": "binance",
+              "netContributionShare": 1.0,
+              "netVolumeBtc": 140.0,
+              "sellNotionalUsd": 28000000.0,
+              "sellShare": 0.4,
+              "sellVolumeBtc": 280.0,
+              "totalNotionalUsd": 70000000.0,
+              "totalVolumeBtc": 700.0,
+              "tradeCount": 120
+            }
+          ],
+          "executionEnabled": false,
+          "finalResult": "candidate",
+          "flowDirection": "balanced",
+          "fundingBias": null,
+          "fundingRate": null,
+          "id": "synthetic-p12-H1-waiting",
+          "impactGradeState": null,
+          "impactGradeVersion": null,
+          "impactLevel": null,
+          "impactReasonCodes": [],
+          "impactScore": null,
+          "impactZScore": null,
+          "intentConfidence": 0,
+          "isStrongMainForceIntent": false,
+          "legacySignalType": "",
+          "liquidationForce": {
+            "activeZone": "neutral",
+            "cascadeIntensity": 0,
+            "estimatedForcedSizeUsd": 0.0,
+            "flowAttribution": {
+              "dominantDriver": "active_flow_unattributed",
+              "liquidationPct": 0.0,
+              "retailPct": 0.0,
+              "semantics": "participant_identity_unavailable_sampled_liquidations_only",
+              "unknownPct": 1.0,
+              "whalePct": 0.0
+            },
+            "longLiquidationPressure": 0,
+            "priceImpact": {
+              "liquidationCascade": 0.0,
+              "passiveAbsorption": 0.0,
+              "stopLossSweep": 0.0,
+              "whaleImpact": 0.0
+            },
+            "primaryDriver": "active_flow_unattributed",
+            "shortSqueezePressure": 0,
+            "stopHuntProbability": 0,
+            "zones": []
+          },
+          "liquidationLongBtc": 0.0,
+          "liquidationNotionalUsd": 0.0,
+          "liquidationRatio": null,
+          "liquidationShortBtc": 0.0,
+          "liquidationSuspected": false,
+          "mainExchange": "binance",
+          "mainForceScore": null,
+          "marketDriver": {
+            "components": [],
+            "derivativesPressurePct": 0.0,
+            "interpretation": "主导行为证据不足，交易者身份不可识别。",
+            "liquidityForcingPct": 0.0,
+            "marketState": "unknown",
+            "primaryDriver": "active_flow_unattributed",
+            "reflexivityPct": 0.0,
+            "whaleIntentPct": 0.0
+          },
+          "marketType": "perp",
+          "mergedFrom": [],
+          "multiExchangeConfirmed": false,
+          "multiHorizonImpact": null,
+          "netVolume": 0.0,
+          "netVolumeBtc": 140.0,
+          "normalizedStrength": null,
+          "oiAvailable": false,
+          "oiBias": null,
+          "oiChange1mBtc": null,
+          "oiChange5mBtc": null,
+          "oiChangePct": null,
+          "oiConsistentSources": [],
+          "oiContext": "oi_unavailable",
+          "oiContextLabel": "",
+          "oiCrossExchangeConsensus": null,
+          "oiDelta": null,
+          "oiDeltaPct": null,
+          "oiEvidenceDegraded": false,
+          "oiEvidenceReason": null,
+          "oiExcludedSources": [],
+          "oiReason": null,
+          "oiSourceCoverageChanged": false,
+          "orderPriceUsd": 100000.0,
+          "percentileLevel": null,
+          "persistence": {
+            "persistenceScore": 0.0,
+            "redundantReason": "",
+            "redundantWithPrevious": false,
+            "regimeStability": 1.0,
+            "signalHalfLifeMs": 60000
+          },
+          "priceDeviationFiltered": false,
+          "priceDeviationPct": null,
+          "priceEfficiency": 0.0,
+          "priceEfficiencyVersion": "",
+          "priceMove15sPct": null,
+          "priceMove30sPct": null,
+          "priceMove5sPct": null,
+          "priceMovePct": 0.15,
+          "priceResponseType": "no_clear_response",
+          "priceResponseTypeV2": "no_clear_response",
+          "priceReversalRatio": null,
+          "quantityUnit": "",
+          "readOnly": true,
+          "score": 50,
+          "scoreBreakdown": {
+            "dataQualityScore": 0.0,
+            "directionalStrengthScore": 0.0,
+            "dominantVenueScore": 0.0,
+            "dynamicAnomalyScore": 0.0,
+            "finalScore": 0.0,
+            "multiSourceScore": 0.0,
+            "notionalScore": 0.0,
+            "oiContextScore": 0.0,
+            "penaltyScore": 0.0,
+            "priceResponseScore": 0.0,
+            "volumeScore": 0.0
+          },
+          "semanticMismatch": false,
+          "severity": "medium",
+          "signalLabel": null,
+          "signalLevel": null,
+          "signalType": "aggressive_buy",
+          "sourceRole": "optional",
+          "spotConfirmation": {
+            "coinbasePremiumPct": null,
+            "confirmationType": "confirms_contract_direction",
+            "direction": "buy",
+            "dominance": null,
+            "finalResult": null,
+            "latestSignalAt": 1800001799999,
+            "latestSignalId": null,
+            "netVolumeBtc": null,
+            "score": 80,
+            "severity": null,
+            "signalType": null,
+            "status": "confirmed",
+            "totalVolumeBtc": null
+          },
+          "spotScore": null,
+          "structureInterpretation": "unclear_directional_flow",
+          "sustainedFlow": {
+            "admissionReason": "concentrated_directional_flow",
+            "alignedBinFraction": 1.0,
+            "anomalyPercentile": 99.0,
+            "attribution": "persistent_buy_pressure_unattributed",
+            "baselineBins": 120,
+            "baselineParticipationP95": 0.0,
+            "coverage": 1.0,
+            "expectedBins": 6,
+            "netParticipation": 0.2,
+            "observedBins": 6,
+            "processId": null,
+            "processObservations": 0,
+            "status": "candidate",
+            "version": "sustained_public_flow_v2",
+            "windowSec": 60
+          },
+          "symbol": "BTC",
+          "thresholdProfile": "three_exchange",
+          "thresholdProfileReason": "",
+          "totalNotionalUsd": 70000000.0,
+          "totalVolume": 0.0,
+          "totalVolumeBtc": 700.0,
+          "trajectory": {
+            "actions": [],
+            "aggressivenessCurve": [],
+            "conclusion": "",
+            "durationMs": 0,
+            "endTs": 0,
+            "intent": "unknown",
+            "regimePath": [],
+            "startTs": 0,
+            "stealthProfile": {
+              "crossExchangeDispersion": 0.0,
+              "entropy": 0.0,
+              "fragmentation": 0.0,
+              "gamma": 0.0
+            },
+            "trajectoryId": ""
+          },
+          "ts": 1800001799999,
+          "whaleAction": {
+            "actionType": "unknown",
+            "exchange": "unknown",
+            "priceImpact": 0.0,
+            "symbol": "",
+            "ts": 0,
+            "volume": 0.0
+          },
+          "windowSec": 60
+        }
+      ],
+      "synthetic": true,
+      "verification": {
+        "actualSourceQualified": true,
+        "legacyParentUnchanged": true,
+        "sourceProcessWindowIdentityMatched": true,
+        "typedSerdeRoundtrip": true
+      }
+    },
+    {
+      "clock": {
+        "eventAtMs": 1800001799999,
+        "evidenceCutoffMs": 1800001807000,
+        "observedAtMs": 1800001807000,
+        "researchCollectionAnchorMs": 1800001807000,
+        "sourceKnownAtMs": 1800001805000,
+        "windowEndMs": 1800001800000,
+        "windowStartMs": 1800001740000
+      },
+      "construction": "synthetic_typed_discovery_measurements_pass_actual_supports_discovery_no_tracker_replay",
+      "context": {
+        "behavior": "downside_absorption",
+        "behaviorConfirmedAtMs": 1800001806000,
+        "behaviorExplanation": {
+          "availability": "available",
+          "conflicts": [],
+          "evidenceCutoffMs": 1800001807000,
+          "evidenceScope": "latest_frozen_source_window",
+          "hypotheses": [
+            {
+              "alignedResponseBps": 10.0,
+              "alternatives": [
+                "actor_position_and_causality_unknown"
+              ],
+              "conflicts": [],
+              "id": "H1",
+              "missing": [
+                "sustained_pressure_qualification_unavailable",
+                "same_venue_frozen_range_acceptance_unavailable",
+                "protocol_continuity_unknown"
+              ],
+              "passive": null,
+              "persistence": null,
+              "priceBasis": "binance_perp_last",
+              "priceState": "same_direction",
+              "quantityBasis": "unknown",
+              "returnConvention": "simple_bps",
+              "side": "active_buy",
+              "sourceState": "missing",
+              "support": []
+            },
+            {
+              "alignedResponseBps": 10.0,
+              "alternatives": [
+                "actor_position_and_causality_unknown"
+              ],
+              "conflicts": [],
+              "id": "H2",
+              "missing": [
+                "raw_pair_replay_unavailable",
+                "opposite_passive_side_not_observed_in_latest_source",
+                "same_venue_frozen_range_acceptance_unavailable",
+                "protocol_continuity_unknown"
+              ],
+              "passive": {
+                "activityCoverage": 0.999,
+                "coveredDurationMs": 59940,
+                "independentBins": 6,
+                "matchedNormalNotionalUsd": 1000000.0,
+                "pairedSideNormalNotionalUsd": 2000000.0,
+                "pairedTotalNormalNotionalUsd": 5000000.0,
+                "quantityBasis": "nq",
+                "replenishedNormalNotionalUsd": 250000.0
+              },
+              "persistence": null,
+              "priceBasis": "binance_perp_last",
+              "priceState": "same_direction",
+              "quantityBasis": "nq",
+              "returnConvention": "simple_bps",
+              "side": "passive_bid",
+              "sourceState": "established",
+              "support": [
+                "matched_passive_execution_and_replenishment"
+              ]
+            }
+          ],
+          "missing": [
+            "historical_source_pairing_detail_not_projected"
+          ],
+          "processConfirmed": true,
+          "processEvidenceScope": "existing_process_summary",
+          "processPriceBasis": "monitor_btc_composite_mid",
+          "sameVenueAcceptanceProven": false,
+          "schemaVersion": "cwm_behavior_explanation_v1",
+          "sourceAdmitted": true,
+          "sourceEventId": "synthetic-p12-H2-confirmed",
+          "sourceKnownAtMs": 1800001805000,
+          "sourcePriceAccepted": true,
+          "sourceQualified": true,
+          "sourceQuality": true,
+          "support": [
+            "independent_closed_source_windows",
+            "matched_passive_execution_and_replenishment",
+            "matched_execution_with_limited_event_price_response",
+            "current_closed_price_accepts_observed_direction"
+          ],
+          "timing": {
+            "confirmationDelayMs": 1000,
+            "priceBasis": "monitor_btc_composite_mid",
+            "priceChangeBps": 0.0,
+            "priceChangeUsd": 0.0,
+            "reasonCodes": [],
+            "returnConvention": "simple_bps"
+          },
+          "validationStatus": "unvalidated",
+          "windowEndMs": 1800001800000,
+          "windowStartMs": 1800001740000
+        },
+        "behaviorStage": "confirmed",
+        "canonicalGrade": "A",
+        "caseId": "cwm-execution-v2:cwm-behavior:BTC:downside_absorption:1800001740000",
+        "confirmationPrice": {
+          "reasonCodes": [],
+          "receivedAtMs": 1800001806000,
+          "source": "monitor_btc_composite_mid",
+          "sourceAtMs": 1800001806000,
+          "status": "available",
+          "unit": "USD",
+          "value": 100400.0
+        },
+        "confluence": {
+          "contradictingEvidence": [],
+          "coverageSemantics": "observed_sources_not_total_market_coverage",
+          "funding": {
+            "reasonCodes": [
+              "funding_kind_and_period_not_preserved"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "rate",
+            "value": null
+          },
+          "fundingDetails": [],
+          "fundingSources": [],
+          "leadLagStatus": "unknown",
+          "liquidationSampleBtc": {
+            "reasonCodes": [
+              "sampled_liquidation_scope_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "BTC",
+            "value": null
+          },
+          "missingReasons": [
+            "source_clock_offset_and_network_latency_not_estimated",
+            "oi_does_not_identify_actor_or_open_long_short",
+            "aligned_spot_flow_missing"
+          ],
+          "oi": {
+            "reasonCodes": [
+              "per_source_oi_units_or_contract_conversion_not_comparable"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "BTC",
+            "value": null
+          },
+          "oiDetails": [],
+          "oiSources": [],
+          "sources": [
+            {
+              "activityCoverage": 1.0,
+              "direction": "bullish",
+              "knownAtMs": 1800001805000,
+              "market": "perp",
+              "netNotionalUsd": 14000000.0,
+              "pricePath": {
+                "basis": "last_executed_trade_price",
+                "end": {
+                  "activationFenceMs": 1800001805000,
+                  "boundaryDistanceMs": 0,
+                  "eventAtMs": 1800001800000,
+                  "observedAtMs": 1800001800002,
+                  "price": 100100.0,
+                  "receivedAtMs": 1800001800001,
+                  "sampleCommitWitnessAtMs": 1800001800003,
+                  "transactionAtMs": 1800001800000
+                },
+                "expectedNativeSlots": 24,
+                "market": "perp",
+                "maxNativeGapMs": 2500,
+                "nativeSlotCoverage": 1.0,
+                "observedNativeSlots": 24,
+                "priceEligibility": "validated_aggtrade_including_zero_normal_quantity",
+                "responseBps": {
+                  "reasonCodes": [],
+                  "receivedAtMs": 1800001805000,
+                  "source": "binance_perp_last_price_basis_not_mid",
+                  "sourceAtMs": 1800001800000,
+                  "status": "available",
+                  "unit": "bps",
+                  "value": 10.0
+                },
+                "returnConvention": "simple_bps",
+                "samplingSemantics": "synthetic_endpoint_contract_not_raw_pair_replay",
+                "start": {
+                  "activationFenceMs": 1800001745000,
+                  "boundaryDistanceMs": 0,
+                  "eventAtMs": 1800001740000,
+                  "observedAtMs": 1800001740002,
+                  "price": 100000.0,
+                  "receivedAtMs": 1800001740001,
+                  "sampleCommitWitnessAtMs": 1800001740003,
+                  "transactionAtMs": 1800001740000
+                },
+                "venue": "binance",
+                "windowEndAtMs": 1800001800000,
+                "windowStartAtMs": 1800001740000
+              },
+              "priceResponseBps": {
+                "reasonCodes": [],
+                "receivedAtMs": 1800001805000,
+                "source": "binance_perp_last_price_basis_not_mid",
+                "sourceAtMs": 1800001800000,
+                "status": "available",
+                "unit": "bps",
+                "value": 10.0
+              },
+              "reasonCodes": [
+                "stored_version_known_time_not_original_network_receipt",
+                "activity_slot_coverage_not_feed_completeness"
+              ],
+              "sourceAtMs": 1800001800000,
+              "status": "available",
+              "venue": "binance",
+              "windowEndAtMs": 1800001800000,
+              "windowStartAtMs": 1800001740000
+            }
+          ],
+          "status": "unavailable",
+          "supportingEvidence": []
+        },
+        "currentPriceValidation": "accepted",
+        "deliveryAckAtMs": null,
+        "deliveryReferencePrice": {
+          "reasonCodes": [
+            "no_verified_real_delivery_ack"
+          ],
+          "receivedAtMs": null,
+          "source": "",
+          "sourceAtMs": null,
+          "status": "unavailable",
+          "unit": "USD",
+          "value": null
+        },
+        "direction": "bullish",
+        "evaluationSummary": null,
+        "eventAtMs": 1800001799999,
+        "executionProcessId": "cwm-execution-v2:cwm-behavior:BTC:downside_absorption:1800001740000",
+        "expiresAtMs": 1800001817000,
+        "firstSeenAtMs": 1800001805000,
+        "firstSeenPrice": {
+          "reasonCodes": [],
+          "receivedAtMs": 1800001805000,
+          "source": "monitor_btc_composite_mid",
+          "sourceAtMs": 1800001805000,
+          "status": "available",
+          "unit": "USD",
+          "value": 100400.0
+        },
+        "gradeProcessId": "synthetic-p12-grade-H2-confirmed",
+        "invalidation": {
+          "boundary": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001807000,
+            "source": "monitor_btc_composite_mid",
+            "sourceAtMs": 1800001680000,
+            "status": "available",
+            "unit": "USD",
+            "value": 99950.0
+          },
+          "criteria": [
+            "two_closed_15s_medians_cross_actual_adverse_boundary",
+            "observed_break_then_two_closed_reentry_medians"
+          ],
+          "semantics": "existing_v2_two_closed_15s_medians_with_actual_dynamic_buffer;reentry_only_after_observed_break",
+          "status": "active"
+        },
+        "messageUpdate": {
+          "observedAtMs": null,
+          "status": "unavailable",
+          "updatedAtMs": null
+        },
+        "missingReasons": [
+          "oi_unavailable_position_attribution_unknown",
+          "source_network_receipt_unknown_first_context_observation_used"
+        ],
+        "opportunity": {
+          "costAdjustedDistance": {
+            "reasonCodes": [
+              "versioned_execution_costs_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "currentOpposingTarget": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "distanceToInvalidation": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "distanceToOpposingZone": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "firstFrozenTarget": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "movedSinceFirstSeen": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001807000,
+            "source": "frozen_composite_structure_geometry",
+            "sourceAtMs": 1800001807000,
+            "status": "available",
+            "unit": "USD",
+            "value": 0.0
+          },
+          "progressToFrozenZone": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "ratio",
+            "value": null
+          },
+          "reasonCodes": [
+            "opposing_zone_or_causally_proven_buffered_invalidation_missing"
+          ],
+          "state": "insufficient_evidence",
+          "structuralRatio": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "ratio",
+            "value": null
+          }
+        },
+        "pressure": {
+          "aggressiveBuyBtc": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "BTC",
+            "value": 420.0
+          },
+          "aggressiveBuyNotionalUsd": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "USD",
+            "value": 42000000.0
+          },
+          "aggressiveSellBtc": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "BTC",
+            "value": 280.0
+          },
+          "aggressiveSellNotionalUsd": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "USD",
+            "value": 28000000.0
+          },
+          "alignedResponseBps": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q+monitor_btc_composite_mid",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "bps",
+            "value": 5.977882015219798
+          },
+          "baselineMedianResponse": {
+            "reasonCodes": [
+              "aligned_window_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "bps_per_million_USD",
+            "value": null
+          },
+          "baselinePercentile": {
+            "reasonCodes": [
+              "fewer_than_200_independent_prior_same_scope_windows"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "insufficient_samples",
+            "unit": "percentile",
+            "value": null
+          },
+          "baselineSamples": 0,
+          "imbalance": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "ratio",
+            "value": 0.2
+          },
+          "interpretation": "observed_aligned_response",
+          "netNotionalUsd": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "USD",
+            "value": 14000000.0
+          },
+          "priceMoveBps": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q+monitor_btc_composite_mid",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "bps",
+            "value": 5.977882015219798
+          },
+          "responsePerMillionNet": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q+monitor_btc_composite_mid",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "bps_per_million_USD",
+            "value": 0.42699157251569986
+          },
+          "returnConvention": "log_bps",
+          "windowSec": 60
+        },
+        "receiptOutcomes": [],
+        "sourceEventId": "synthetic-p12-H2-confirmed",
+        "sourceKnownAtMs": 1800001805000,
+        "structure": {
+          "currentPrice": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001807000,
+            "source": "monitor_btc_composite_mid",
+            "sourceAtMs": 1800001807000,
+            "status": "available",
+            "unit": "USD",
+            "value": 100400.0
+          },
+          "missingReasons": [
+            "price_level_history_insufficient",
+            "closed_utc_300s_composite_path_incomplete",
+            "closed_utc_900s_composite_path_incomplete",
+            "closed_utc_3600s_composite_path_incomplete",
+            "closed_utc_86400s_composite_path_incomplete"
+          ],
+          "priceValidationStatus": "accepted",
+          "v2BoundaryProven": true,
+          "volumeProfileStatus": "price_level_history_insufficient",
+          "vwap": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q_executed_sum_pq_over_sum_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "USD",
+            "value": 100000.0
+          },
+          "zones": [
+            {
+              "frozenAtMs": 1800001680000,
+              "kind": "prior_60s_median_low",
+              "knownAtMs": 1800001680000,
+              "lowerUsd": 100000.0,
+              "sampling": {
+                "coverage": 1.0,
+                "expectedSlots": 24,
+                "maxGapMs": 1000,
+                "observedSamples": 60,
+                "observedSlots": 24,
+                "slotMs": 2500
+              },
+              "source": "monitor_btc_composite_mid",
+              "sourceAtMs": 1800001680000,
+              "upperUsd": 100000.0,
+              "windowSec": 60
+            },
+            {
+              "frozenAtMs": 1800001680000,
+              "kind": "prior_60s_median_high",
+              "knownAtMs": 1800001680000,
+              "lowerUsd": 100000.0,
+              "sampling": {
+                "coverage": 1.0,
+                "expectedSlots": 24,
+                "maxGapMs": 1000,
+                "observedSamples": 60,
+                "observedSlots": 24,
+                "slotMs": 2500
+              },
+              "source": "monitor_btc_composite_mid",
+              "sourceAtMs": 1800001680000,
+              "upperUsd": 100000.0,
+              "windowSec": 60
+            }
+          ]
+        },
+        "timeline": []
+      },
+      "gradeAnchor": {
+        "canonicalGrade": "A",
+        "causalCutoffMs": 1800001800000,
+        "gradeProcessId": "synthetic-p12-grade-H2-confirmed",
+        "provenance": "test_only_typed_GradeAssociation_validated_by_ContextInputs_and_projected_by_build_snapshot_with_source",
+        "sourceEventId": "synthetic-p12-H2-confirmed",
+        "synthetic": true
+      },
+      "id": "H2_confirmed",
+      "source": {
+        "activeContractSources": [
+          "binance"
+        ],
+        "activeSources": {
+          "activeContractSources": [],
+          "configuredContractSources": [],
+          "contract": [],
+          "eligibleContractSources": [],
+          "spot": [],
+          "thresholdProfile": "",
+          "thresholdProfileReason": ""
+        },
+        "analysisOnly": true,
+        "baseAsset": "",
+        "classificationReasons": [],
+        "classificationVersion": "",
+        "cluster": {
+          "clusterId": "",
+          "dominantIntent": "single_signal",
+          "durationMs": 0,
+          "intensity": 0.0,
+          "priceRangePct": null,
+          "signalCount": 1,
+          "startedAt": 0,
+          "updatedAt": 0
+        },
+        "configuredContractSources": [],
+        "contractScore": null,
+        "currentMarketPriceUsd": null,
+        "dataQuality": 95,
+        "direction": "buy",
+        "discordEligible": false,
+        "discordReason": "candidate",
+        "discordSent": false,
+        "discordSentAt": null,
+        "discordWouldSend": false,
+        "displaySignalType": "",
+        "dominance": 0.2,
+        "dominantVenueNetContributionShare": null,
+        "dynamicBaselineBtc": null,
+        "dynamicMultiple": null,
+        "dynamicThresholdLevel": "",
+        "dynamicThresholds": {
+          "followPct": 0.05,
+          "microVolatilityPct": null,
+          "noFollowPct": 0.02,
+          "strongFollowPct": 0.0,
+          "volatilitySampleCount": 0,
+          "volatilitySource": "",
+          "volatilityStale": false
+        },
+        "eligibleContractSources": [],
+        "eventLifecycle": {
+          "displaySnapshotKind": "",
+          "eventId": "",
+          "flowStartTime": 0,
+          "lastUpdateTime": 0,
+          "latestSnapshot": null,
+          "latestSnapshotTs": 0,
+          "latestWindowVolumeBtc": 0.0,
+          "netOiDeltaBtc": null,
+          "oiAccumulated": 0.0,
+          "peakAbsOiDeltaBtc": null,
+          "peakSnapshot": null,
+          "peakSnapshotTs": 0,
+          "peakWindowVolumeBtc": 0.0,
+          "startTime": 0,
+          "status": "active",
+          "uniqueTurnoverAvailable": false,
+          "uniqueTurnoverBtc": null,
+          "uniqueTurnoverNotionalUsd": null,
+          "uniqueTurnoverReason": null,
+          "updateCount": 0,
+          "volumeAccumulated": 0.0
+        },
+        "eventQuality": {
+          "falseEventFlags": [],
+          "mergeSimilarityScore": 1.0,
+          "qualityScore": 1.0,
+          "valid": true
+        },
+        "evidence": {
+          "degradationReasons": [],
+          "dynamicMultiple": {
+            "state": "missing"
+          },
+          "evidenceDegraded": false,
+          "evidenceReason": null,
+          "funding": {
+            "state": "missing"
+          },
+          "liquidationReason": null,
+          "liquidationStatus": "",
+          "multiExchangeConfirmation": {
+            "state": "missing"
+          },
+          "oi": {
+            "state": "missing"
+          },
+          "percentileLevel": {
+            "state": "missing"
+          }
+        },
+        "exchanges": [
+          {
+            "buyNotionalUsd": 42000000.0,
+            "buyShare": 0.6,
+            "buyVolumeBtc": 420.0,
+            "dominance": 0.2,
+            "exchange": "binance",
+            "netContributionShare": 1.0,
+            "netVolumeBtc": 140.0,
+            "sellNotionalUsd": 28000000.0,
+            "sellShare": 0.4,
+            "sellVolumeBtc": 280.0,
+            "totalNotionalUsd": 70000000.0,
+            "totalVolumeBtc": 700.0,
+            "tradeCount": 120
+          }
+        ],
+        "executionEnabled": false,
+        "finalResult": "candidate",
+        "flowDirection": "balanced",
+        "fundingBias": null,
+        "fundingRate": null,
+        "id": "synthetic-p12-H2-confirmed",
+        "impactGradeState": null,
+        "impactGradeVersion": null,
+        "impactLevel": null,
+        "impactReasonCodes": [],
+        "impactScore": null,
+        "impactZScore": null,
+        "intentConfidence": 0,
+        "isStrongMainForceIntent": false,
+        "legacySignalType": "",
+        "liquidationForce": {
+          "activeZone": "neutral",
+          "cascadeIntensity": 0,
+          "estimatedForcedSizeUsd": 0.0,
+          "flowAttribution": {
+            "dominantDriver": "active_flow_unattributed",
+            "liquidationPct": 0.0,
+            "retailPct": 0.0,
+            "semantics": "participant_identity_unavailable_sampled_liquidations_only",
+            "unknownPct": 1.0,
+            "whalePct": 0.0
+          },
+          "longLiquidationPressure": 0,
+          "priceImpact": {
+            "liquidationCascade": 0.0,
+            "passiveAbsorption": 0.0,
+            "stopLossSweep": 0.0,
+            "whaleImpact": 0.0
+          },
+          "primaryDriver": "active_flow_unattributed",
+          "shortSqueezePressure": 0,
+          "stopHuntProbability": 0,
+          "zones": []
+        },
+        "liquidationLongBtc": 0.0,
+        "liquidationNotionalUsd": 0.0,
+        "liquidationRatio": null,
+        "liquidationShortBtc": 0.0,
+        "liquidationSuspected": false,
+        "mainExchange": "binance",
+        "mainForceScore": null,
+        "marketDriver": {
+          "components": [],
+          "derivativesPressurePct": 0.0,
+          "interpretation": "主导行为证据不足，交易者身份不可识别。",
+          "liquidityForcingPct": 0.0,
+          "marketState": "unknown",
+          "primaryDriver": "active_flow_unattributed",
+          "reflexivityPct": 0.0,
+          "whaleIntentPct": 0.0
+        },
+        "marketType": "perp",
+        "mergedFrom": [],
+        "multiExchangeConfirmed": false,
+        "multiHorizonImpact": null,
+        "netVolume": 0.0,
+        "netVolumeBtc": 140.0,
+        "normalizedStrength": null,
+        "oiAvailable": false,
+        "oiBias": null,
+        "oiChange1mBtc": null,
+        "oiChange5mBtc": null,
+        "oiChangePct": null,
+        "oiConsistentSources": [],
+        "oiContext": "oi_unavailable",
+        "oiContextLabel": "",
+        "oiCrossExchangeConsensus": null,
+        "oiDelta": null,
+        "oiDeltaPct": null,
+        "oiEvidenceDegraded": false,
+        "oiEvidenceReason": null,
+        "oiExcludedSources": [],
+        "oiReason": null,
+        "oiSourceCoverageChanged": false,
+        "orderPriceUsd": 100000.0,
+        "passiveExecution": {
+          "assessedAtMs": 1800001799999,
+          "coverage": 0.999,
+          "coverageSemantics": "activity_slot_coverage_not_feed_completeness",
+          "discovery": {
+            "coveredDurationMs": 59940,
+            "firstIntervalStartMs": 1800001740000,
+            "lastIntervalEndMs": 1800001799999,
+            "pairedSideNormalNotionalUsd": 2000000.0,
+            "pairedTotalNormalNotionalUsd": 5000000.0,
+            "semantics": "side_specific_refill_not_global_taker_dominance",
+            "takerSideShare": 0.4
+          },
+          "independentBins": 6,
+          "matchedNotionalUsd": 1000000.0,
+          "reasons": [
+            "visible_normal_quantity_transaction_clock",
+            "side_specific_refill_not_global_taker_dominance"
+          ],
+          "replenishedNotionalUsd": 250000.0,
+          "side": "buy",
+          "status": "supported",
+          "version": "binance_passive_side_v3",
+          "windowSec": 60
+        },
+        "percentileLevel": null,
+        "persistence": {
+          "persistenceScore": 0.0,
+          "redundantReason": "",
+          "redundantWithPrevious": false,
+          "regimeStability": 1.0,
+          "signalHalfLifeMs": 60000
+        },
+        "priceDeviationFiltered": false,
+        "priceDeviationPct": null,
+        "priceEfficiency": 0.0,
+        "priceEfficiencyVersion": "",
+        "priceMove15sPct": null,
+        "priceMove30sPct": null,
+        "priceMove5sPct": null,
+        "priceMovePct": 0.0,
+        "priceResponseType": "no_clear_response",
+        "priceResponseTypeV2": "no_clear_response",
+        "priceReversalRatio": null,
+        "quantityUnit": "",
+        "readOnly": true,
+        "score": 50,
+        "scoreBreakdown": {
+          "dataQualityScore": 0.0,
+          "directionalStrengthScore": 0.0,
+          "dominantVenueScore": 0.0,
+          "dynamicAnomalyScore": 0.0,
+          "finalScore": 0.0,
+          "multiSourceScore": 0.0,
+          "notionalScore": 0.0,
+          "oiContextScore": 0.0,
+          "penaltyScore": 0.0,
+          "priceResponseScore": 0.0,
+          "volumeScore": 0.0
+        },
+        "semanticMismatch": false,
+        "severity": "medium",
+        "signalLabel": null,
+        "signalLevel": null,
+        "signalType": "aggressive_buy",
+        "sourceRole": "primary",
+        "spotConfirmation": {
+          "coinbasePremiumPct": null,
+          "confirmationType": "confirms_contract_direction",
+          "direction": "buy",
+          "dominance": null,
+          "finalResult": null,
+          "latestSignalAt": 1800001799999,
+          "latestSignalId": null,
+          "netVolumeBtc": null,
+          "score": 80,
+          "severity": null,
+          "signalType": null,
+          "status": "confirmed",
+          "totalVolumeBtc": null
+        },
+        "spotScore": null,
+        "structureInterpretation": "downside_absorption",
+        "symbol": "BTC",
+        "thresholdProfile": "three_exchange",
+        "thresholdProfileReason": "",
+        "totalNotionalUsd": 70000000.0,
+        "totalVolume": 0.0,
+        "totalVolumeBtc": 700.0,
+        "trajectory": {
+          "actions": [],
+          "aggressivenessCurve": [],
+          "conclusion": "",
+          "durationMs": 0,
+          "endTs": 0,
+          "intent": "unknown",
+          "regimePath": [],
+          "startTs": 0,
+          "stealthProfile": {
+            "crossExchangeDispersion": 0.0,
+            "entropy": 0.0,
+            "fragmentation": 0.0,
+            "gamma": 0.0
+          },
+          "trajectoryId": ""
+        },
+        "ts": 1800001799999,
+        "whaleAction": {
+          "actionType": "unknown",
+          "exchange": "unknown",
+          "priceImpact": 0.0,
+          "symbol": "",
+          "ts": 0,
+          "volume": 0.0
+        },
+        "windowSec": 60
+      },
+      "sourceRows": [
+        {
+          "activeContractSources": [
+            "binance"
+          ],
+          "activeSources": {
+            "activeContractSources": [],
+            "configuredContractSources": [],
+            "contract": [],
+            "eligibleContractSources": [],
+            "spot": [],
+            "thresholdProfile": "",
+            "thresholdProfileReason": ""
+          },
+          "analysisOnly": true,
+          "baseAsset": "",
+          "classificationReasons": [],
+          "classificationVersion": "",
+          "cluster": {
+            "clusterId": "",
+            "dominantIntent": "single_signal",
+            "durationMs": 0,
+            "intensity": 0.0,
+            "priceRangePct": null,
+            "signalCount": 1,
+            "startedAt": 0,
+            "updatedAt": 0
+          },
+          "configuredContractSources": [],
+          "contractScore": null,
+          "currentMarketPriceUsd": null,
+          "dataQuality": 95,
+          "direction": "buy",
+          "discordEligible": false,
+          "discordReason": "candidate",
+          "discordSent": false,
+          "discordSentAt": null,
+          "discordWouldSend": false,
+          "displaySignalType": "",
+          "dominance": 0.2,
+          "dominantVenueNetContributionShare": null,
+          "dynamicBaselineBtc": null,
+          "dynamicMultiple": null,
+          "dynamicThresholdLevel": "",
+          "dynamicThresholds": {
+            "followPct": 0.05,
+            "microVolatilityPct": null,
+            "noFollowPct": 0.02,
+            "strongFollowPct": 0.0,
+            "volatilitySampleCount": 0,
+            "volatilitySource": "",
+            "volatilityStale": false
+          },
+          "eligibleContractSources": [],
+          "eventLifecycle": {
+            "displaySnapshotKind": "",
+            "eventId": "",
+            "flowStartTime": 0,
+            "lastUpdateTime": 0,
+            "latestSnapshot": null,
+            "latestSnapshotTs": 0,
+            "latestWindowVolumeBtc": 0.0,
+            "netOiDeltaBtc": null,
+            "oiAccumulated": 0.0,
+            "peakAbsOiDeltaBtc": null,
+            "peakSnapshot": null,
+            "peakSnapshotTs": 0,
+            "peakWindowVolumeBtc": 0.0,
+            "startTime": 0,
+            "status": "active",
+            "uniqueTurnoverAvailable": false,
+            "uniqueTurnoverBtc": null,
+            "uniqueTurnoverNotionalUsd": null,
+            "uniqueTurnoverReason": null,
+            "updateCount": 0,
+            "volumeAccumulated": 0.0
+          },
+          "eventQuality": {
+            "falseEventFlags": [],
+            "mergeSimilarityScore": 1.0,
+            "qualityScore": 1.0,
+            "valid": true
+          },
+          "evidence": {
+            "degradationReasons": [],
+            "dynamicMultiple": {
+              "state": "missing"
+            },
+            "evidenceDegraded": false,
+            "evidenceReason": null,
+            "funding": {
+              "state": "missing"
+            },
+            "liquidationReason": null,
+            "liquidationStatus": "",
+            "multiExchangeConfirmation": {
+              "state": "missing"
+            },
+            "oi": {
+              "state": "missing"
+            },
+            "percentileLevel": {
+              "state": "missing"
+            }
+          },
+          "exchanges": [
+            {
+              "buyNotionalUsd": 42000000.0,
+              "buyShare": 0.6,
+              "buyVolumeBtc": 420.0,
+              "dominance": 0.2,
+              "exchange": "binance",
+              "netContributionShare": 1.0,
+              "netVolumeBtc": 140.0,
+              "sellNotionalUsd": 28000000.0,
+              "sellShare": 0.4,
+              "sellVolumeBtc": 280.0,
+              "totalNotionalUsd": 70000000.0,
+              "totalVolumeBtc": 700.0,
+              "tradeCount": 120
+            }
+          ],
+          "executionEnabled": false,
+          "finalResult": "candidate",
+          "flowDirection": "balanced",
+          "fundingBias": null,
+          "fundingRate": null,
+          "id": "synthetic-p12-H2-confirmed-prior",
+          "impactGradeState": null,
+          "impactGradeVersion": null,
+          "impactLevel": null,
+          "impactReasonCodes": [],
+          "impactScore": null,
+          "impactZScore": null,
+          "intentConfidence": 0,
+          "isStrongMainForceIntent": false,
+          "legacySignalType": "",
+          "liquidationForce": {
+            "activeZone": "neutral",
+            "cascadeIntensity": 0,
+            "estimatedForcedSizeUsd": 0.0,
+            "flowAttribution": {
+              "dominantDriver": "active_flow_unattributed",
+              "liquidationPct": 0.0,
+              "retailPct": 0.0,
+              "semantics": "participant_identity_unavailable_sampled_liquidations_only",
+              "unknownPct": 1.0,
+              "whalePct": 0.0
+            },
+            "longLiquidationPressure": 0,
+            "priceImpact": {
+              "liquidationCascade": 0.0,
+              "passiveAbsorption": 0.0,
+              "stopLossSweep": 0.0,
+              "whaleImpact": 0.0
+            },
+            "primaryDriver": "active_flow_unattributed",
+            "shortSqueezePressure": 0,
+            "stopHuntProbability": 0,
+            "zones": []
+          },
+          "liquidationLongBtc": 0.0,
+          "liquidationNotionalUsd": 0.0,
+          "liquidationRatio": null,
+          "liquidationShortBtc": 0.0,
+          "liquidationSuspected": false,
+          "mainExchange": "binance",
+          "mainForceScore": null,
+          "marketDriver": {
+            "components": [],
+            "derivativesPressurePct": 0.0,
+            "interpretation": "主导行为证据不足，交易者身份不可识别。",
+            "liquidityForcingPct": 0.0,
+            "marketState": "unknown",
+            "primaryDriver": "active_flow_unattributed",
+            "reflexivityPct": 0.0,
+            "whaleIntentPct": 0.0
+          },
+          "marketType": "perp",
+          "mergedFrom": [],
+          "multiExchangeConfirmed": false,
+          "multiHorizonImpact": null,
+          "netVolume": 0.0,
+          "netVolumeBtc": 140.0,
+          "normalizedStrength": null,
+          "oiAvailable": false,
+          "oiBias": null,
+          "oiChange1mBtc": null,
+          "oiChange5mBtc": null,
+          "oiChangePct": null,
+          "oiConsistentSources": [],
+          "oiContext": "oi_unavailable",
+          "oiContextLabel": "",
+          "oiCrossExchangeConsensus": null,
+          "oiDelta": null,
+          "oiDeltaPct": null,
+          "oiEvidenceDegraded": false,
+          "oiEvidenceReason": null,
+          "oiExcludedSources": [],
+          "oiReason": null,
+          "oiSourceCoverageChanged": false,
+          "orderPriceUsd": 100000.0,
+          "passiveExecution": {
+            "assessedAtMs": 1800001739999,
+            "coverage": 0.999,
+            "coverageSemantics": "activity_slot_coverage_not_feed_completeness",
+            "discovery": {
+              "coveredDurationMs": 59940,
+              "firstIntervalStartMs": 1800001680000,
+              "lastIntervalEndMs": 1800001739999,
+              "pairedSideNormalNotionalUsd": 2000000.0,
+              "pairedTotalNormalNotionalUsd": 5000000.0,
+              "semantics": "side_specific_refill_not_global_taker_dominance",
+              "takerSideShare": 0.4
+            },
+            "independentBins": 6,
+            "matchedNotionalUsd": 1000000.0,
+            "reasons": [
+              "visible_normal_quantity_transaction_clock",
+              "side_specific_refill_not_global_taker_dominance"
+            ],
+            "replenishedNotionalUsd": 250000.0,
+            "side": "buy",
+            "status": "supported",
+            "version": "binance_passive_side_v3",
+            "windowSec": 60
+          },
+          "percentileLevel": null,
+          "persistence": {
+            "persistenceScore": 0.0,
+            "redundantReason": "",
+            "redundantWithPrevious": false,
+            "regimeStability": 1.0,
+            "signalHalfLifeMs": 60000
+          },
+          "priceDeviationFiltered": false,
+          "priceDeviationPct": null,
+          "priceEfficiency": 0.0,
+          "priceEfficiencyVersion": "",
+          "priceMove15sPct": null,
+          "priceMove30sPct": null,
+          "priceMove5sPct": null,
+          "priceMovePct": 0.0,
+          "priceResponseType": "no_clear_response",
+          "priceResponseTypeV2": "no_clear_response",
+          "priceReversalRatio": null,
+          "quantityUnit": "",
+          "readOnly": true,
+          "score": 50,
+          "scoreBreakdown": {
+            "dataQualityScore": 0.0,
+            "directionalStrengthScore": 0.0,
+            "dominantVenueScore": 0.0,
+            "dynamicAnomalyScore": 0.0,
+            "finalScore": 0.0,
+            "multiSourceScore": 0.0,
+            "notionalScore": 0.0,
+            "oiContextScore": 0.0,
+            "penaltyScore": 0.0,
+            "priceResponseScore": 0.0,
+            "volumeScore": 0.0
+          },
+          "semanticMismatch": false,
+          "severity": "medium",
+          "signalLabel": null,
+          "signalLevel": null,
+          "signalType": "aggressive_buy",
+          "sourceRole": "primary",
+          "spotConfirmation": {
+            "coinbasePremiumPct": null,
+            "confirmationType": "confirms_contract_direction",
+            "direction": "buy",
+            "dominance": null,
+            "finalResult": null,
+            "latestSignalAt": 1800001739999,
+            "latestSignalId": null,
+            "netVolumeBtc": null,
+            "score": 80,
+            "severity": null,
+            "signalType": null,
+            "status": "confirmed",
+            "totalVolumeBtc": null
+          },
+          "spotScore": null,
+          "structureInterpretation": "downside_absorption",
+          "symbol": "BTC",
+          "thresholdProfile": "three_exchange",
+          "thresholdProfileReason": "",
+          "totalNotionalUsd": 70000000.0,
+          "totalVolume": 0.0,
+          "totalVolumeBtc": 700.0,
+          "trajectory": {
+            "actions": [],
+            "aggressivenessCurve": [],
+            "conclusion": "",
+            "durationMs": 0,
+            "endTs": 0,
+            "intent": "unknown",
+            "regimePath": [],
+            "startTs": 0,
+            "stealthProfile": {
+              "crossExchangeDispersion": 0.0,
+              "entropy": 0.0,
+              "fragmentation": 0.0,
+              "gamma": 0.0
+            },
+            "trajectoryId": ""
+          },
+          "ts": 1800001739999,
+          "whaleAction": {
+            "actionType": "unknown",
+            "exchange": "unknown",
+            "priceImpact": 0.0,
+            "symbol": "",
+            "ts": 0,
+            "volume": 0.0
+          },
+          "windowSec": 60
+        },
+        {
+          "activeContractSources": [
+            "binance"
+          ],
+          "activeSources": {
+            "activeContractSources": [],
+            "configuredContractSources": [],
+            "contract": [],
+            "eligibleContractSources": [],
+            "spot": [],
+            "thresholdProfile": "",
+            "thresholdProfileReason": ""
+          },
+          "analysisOnly": true,
+          "baseAsset": "",
+          "classificationReasons": [],
+          "classificationVersion": "",
+          "cluster": {
+            "clusterId": "",
+            "dominantIntent": "single_signal",
+            "durationMs": 0,
+            "intensity": 0.0,
+            "priceRangePct": null,
+            "signalCount": 1,
+            "startedAt": 0,
+            "updatedAt": 0
+          },
+          "configuredContractSources": [],
+          "contractScore": null,
+          "currentMarketPriceUsd": null,
+          "dataQuality": 95,
+          "direction": "buy",
+          "discordEligible": false,
+          "discordReason": "candidate",
+          "discordSent": false,
+          "discordSentAt": null,
+          "discordWouldSend": false,
+          "displaySignalType": "",
+          "dominance": 0.2,
+          "dominantVenueNetContributionShare": null,
+          "dynamicBaselineBtc": null,
+          "dynamicMultiple": null,
+          "dynamicThresholdLevel": "",
+          "dynamicThresholds": {
+            "followPct": 0.05,
+            "microVolatilityPct": null,
+            "noFollowPct": 0.02,
+            "strongFollowPct": 0.0,
+            "volatilitySampleCount": 0,
+            "volatilitySource": "",
+            "volatilityStale": false
+          },
+          "eligibleContractSources": [],
+          "eventLifecycle": {
+            "displaySnapshotKind": "",
+            "eventId": "",
+            "flowStartTime": 0,
+            "lastUpdateTime": 0,
+            "latestSnapshot": null,
+            "latestSnapshotTs": 0,
+            "latestWindowVolumeBtc": 0.0,
+            "netOiDeltaBtc": null,
+            "oiAccumulated": 0.0,
+            "peakAbsOiDeltaBtc": null,
+            "peakSnapshot": null,
+            "peakSnapshotTs": 0,
+            "peakWindowVolumeBtc": 0.0,
+            "startTime": 0,
+            "status": "active",
+            "uniqueTurnoverAvailable": false,
+            "uniqueTurnoverBtc": null,
+            "uniqueTurnoverNotionalUsd": null,
+            "uniqueTurnoverReason": null,
+            "updateCount": 0,
+            "volumeAccumulated": 0.0
+          },
+          "eventQuality": {
+            "falseEventFlags": [],
+            "mergeSimilarityScore": 1.0,
+            "qualityScore": 1.0,
+            "valid": true
+          },
+          "evidence": {
+            "degradationReasons": [],
+            "dynamicMultiple": {
+              "state": "missing"
+            },
+            "evidenceDegraded": false,
+            "evidenceReason": null,
+            "funding": {
+              "state": "missing"
+            },
+            "liquidationReason": null,
+            "liquidationStatus": "",
+            "multiExchangeConfirmation": {
+              "state": "missing"
+            },
+            "oi": {
+              "state": "missing"
+            },
+            "percentileLevel": {
+              "state": "missing"
+            }
+          },
+          "exchanges": [
+            {
+              "buyNotionalUsd": 42000000.0,
+              "buyShare": 0.6,
+              "buyVolumeBtc": 420.0,
+              "dominance": 0.2,
+              "exchange": "binance",
+              "netContributionShare": 1.0,
+              "netVolumeBtc": 140.0,
+              "sellNotionalUsd": 28000000.0,
+              "sellShare": 0.4,
+              "sellVolumeBtc": 280.0,
+              "totalNotionalUsd": 70000000.0,
+              "totalVolumeBtc": 700.0,
+              "tradeCount": 120
+            }
+          ],
+          "executionEnabled": false,
+          "finalResult": "candidate",
+          "flowDirection": "balanced",
+          "fundingBias": null,
+          "fundingRate": null,
+          "id": "synthetic-p12-H2-confirmed",
+          "impactGradeState": null,
+          "impactGradeVersion": null,
+          "impactLevel": null,
+          "impactReasonCodes": [],
+          "impactScore": null,
+          "impactZScore": null,
+          "intentConfidence": 0,
+          "isStrongMainForceIntent": false,
+          "legacySignalType": "",
+          "liquidationForce": {
+            "activeZone": "neutral",
+            "cascadeIntensity": 0,
+            "estimatedForcedSizeUsd": 0.0,
+            "flowAttribution": {
+              "dominantDriver": "active_flow_unattributed",
+              "liquidationPct": 0.0,
+              "retailPct": 0.0,
+              "semantics": "participant_identity_unavailable_sampled_liquidations_only",
+              "unknownPct": 1.0,
+              "whalePct": 0.0
+            },
+            "longLiquidationPressure": 0,
+            "priceImpact": {
+              "liquidationCascade": 0.0,
+              "passiveAbsorption": 0.0,
+              "stopLossSweep": 0.0,
+              "whaleImpact": 0.0
+            },
+            "primaryDriver": "active_flow_unattributed",
+            "shortSqueezePressure": 0,
+            "stopHuntProbability": 0,
+            "zones": []
+          },
+          "liquidationLongBtc": 0.0,
+          "liquidationNotionalUsd": 0.0,
+          "liquidationRatio": null,
+          "liquidationShortBtc": 0.0,
+          "liquidationSuspected": false,
+          "mainExchange": "binance",
+          "mainForceScore": null,
+          "marketDriver": {
+            "components": [],
+            "derivativesPressurePct": 0.0,
+            "interpretation": "主导行为证据不足，交易者身份不可识别。",
+            "liquidityForcingPct": 0.0,
+            "marketState": "unknown",
+            "primaryDriver": "active_flow_unattributed",
+            "reflexivityPct": 0.0,
+            "whaleIntentPct": 0.0
+          },
+          "marketType": "perp",
+          "mergedFrom": [],
+          "multiExchangeConfirmed": false,
+          "multiHorizonImpact": null,
+          "netVolume": 0.0,
+          "netVolumeBtc": 140.0,
+          "normalizedStrength": null,
+          "oiAvailable": false,
+          "oiBias": null,
+          "oiChange1mBtc": null,
+          "oiChange5mBtc": null,
+          "oiChangePct": null,
+          "oiConsistentSources": [],
+          "oiContext": "oi_unavailable",
+          "oiContextLabel": "",
+          "oiCrossExchangeConsensus": null,
+          "oiDelta": null,
+          "oiDeltaPct": null,
+          "oiEvidenceDegraded": false,
+          "oiEvidenceReason": null,
+          "oiExcludedSources": [],
+          "oiReason": null,
+          "oiSourceCoverageChanged": false,
+          "orderPriceUsd": 100000.0,
+          "passiveExecution": {
+            "assessedAtMs": 1800001799999,
+            "coverage": 0.999,
+            "coverageSemantics": "activity_slot_coverage_not_feed_completeness",
+            "discovery": {
+              "coveredDurationMs": 59940,
+              "firstIntervalStartMs": 1800001740000,
+              "lastIntervalEndMs": 1800001799999,
+              "pairedSideNormalNotionalUsd": 2000000.0,
+              "pairedTotalNormalNotionalUsd": 5000000.0,
+              "semantics": "side_specific_refill_not_global_taker_dominance",
+              "takerSideShare": 0.4
+            },
+            "independentBins": 6,
+            "matchedNotionalUsd": 1000000.0,
+            "reasons": [
+              "visible_normal_quantity_transaction_clock",
+              "side_specific_refill_not_global_taker_dominance"
+            ],
+            "replenishedNotionalUsd": 250000.0,
+            "side": "buy",
+            "status": "supported",
+            "version": "binance_passive_side_v3",
+            "windowSec": 60
+          },
+          "percentileLevel": null,
+          "persistence": {
+            "persistenceScore": 0.0,
+            "redundantReason": "",
+            "redundantWithPrevious": false,
+            "regimeStability": 1.0,
+            "signalHalfLifeMs": 60000
+          },
+          "priceDeviationFiltered": false,
+          "priceDeviationPct": null,
+          "priceEfficiency": 0.0,
+          "priceEfficiencyVersion": "",
+          "priceMove15sPct": null,
+          "priceMove30sPct": null,
+          "priceMove5sPct": null,
+          "priceMovePct": 0.0,
+          "priceResponseType": "no_clear_response",
+          "priceResponseTypeV2": "no_clear_response",
+          "priceReversalRatio": null,
+          "quantityUnit": "",
+          "readOnly": true,
+          "score": 50,
+          "scoreBreakdown": {
+            "dataQualityScore": 0.0,
+            "directionalStrengthScore": 0.0,
+            "dominantVenueScore": 0.0,
+            "dynamicAnomalyScore": 0.0,
+            "finalScore": 0.0,
+            "multiSourceScore": 0.0,
+            "notionalScore": 0.0,
+            "oiContextScore": 0.0,
+            "penaltyScore": 0.0,
+            "priceResponseScore": 0.0,
+            "volumeScore": 0.0
+          },
+          "semanticMismatch": false,
+          "severity": "medium",
+          "signalLabel": null,
+          "signalLevel": null,
+          "signalType": "aggressive_buy",
+          "sourceRole": "primary",
+          "spotConfirmation": {
+            "coinbasePremiumPct": null,
+            "confirmationType": "confirms_contract_direction",
+            "direction": "buy",
+            "dominance": null,
+            "finalResult": null,
+            "latestSignalAt": 1800001799999,
+            "latestSignalId": null,
+            "netVolumeBtc": null,
+            "score": 80,
+            "severity": null,
+            "signalType": null,
+            "status": "confirmed",
+            "totalVolumeBtc": null
+          },
+          "spotScore": null,
+          "structureInterpretation": "downside_absorption",
+          "symbol": "BTC",
+          "thresholdProfile": "three_exchange",
+          "thresholdProfileReason": "",
+          "totalNotionalUsd": 70000000.0,
+          "totalVolume": 0.0,
+          "totalVolumeBtc": 700.0,
+          "trajectory": {
+            "actions": [],
+            "aggressivenessCurve": [],
+            "conclusion": "",
+            "durationMs": 0,
+            "endTs": 0,
+            "intent": "unknown",
+            "regimePath": [],
+            "startTs": 0,
+            "stealthProfile": {
+              "crossExchangeDispersion": 0.0,
+              "entropy": 0.0,
+              "fragmentation": 0.0,
+              "gamma": 0.0
+            },
+            "trajectoryId": ""
+          },
+          "ts": 1800001799999,
+          "whaleAction": {
+            "actionType": "unknown",
+            "exchange": "unknown",
+            "priceImpact": 0.0,
+            "symbol": "",
+            "ts": 0,
+            "volume": 0.0
+          },
+          "windowSec": 60
+        }
+      ],
+      "synthetic": true,
+      "verification": {
+        "actualSourceQualified": true,
+        "legacyParentUnchanged": true,
+        "sourceProcessWindowIdentityMatched": true,
+        "typedSerdeRoundtrip": true
+      }
+    },
+    {
+      "clock": {
+        "eventAtMs": 1800001799999,
+        "evidenceCutoffMs": 1800001807000,
+        "observedAtMs": 1800001807000,
+        "researchCollectionAnchorMs": 1800001807000,
+        "sourceKnownAtMs": 1800001805000,
+        "windowEndMs": 1800001800000,
+        "windowStartMs": 1800001740000
+      },
+      "construction": "synthetic_typed_discovery_measurements_pass_actual_supports_discovery_no_tracker_replay",
+      "context": {
+        "behavior": "downside_absorption",
+        "behaviorConfirmedAtMs": null,
+        "behaviorExplanation": {
+          "availability": "available",
+          "conflicts": [],
+          "evidenceCutoffMs": 1800001807000,
+          "evidenceScope": "latest_frozen_source_window",
+          "hypotheses": [
+            {
+              "alignedResponseBps": 10.0,
+              "alternatives": [
+                "actor_position_and_causality_unknown"
+              ],
+              "conflicts": [],
+              "id": "H1",
+              "missing": [
+                "sustained_pressure_qualification_unavailable",
+                "same_venue_frozen_range_acceptance_unavailable",
+                "protocol_continuity_unknown"
+              ],
+              "passive": null,
+              "persistence": null,
+              "priceBasis": "binance_perp_last",
+              "priceState": "same_direction",
+              "quantityBasis": "unknown",
+              "returnConvention": "simple_bps",
+              "side": "active_buy",
+              "sourceState": "missing",
+              "support": []
+            },
+            {
+              "alignedResponseBps": 10.0,
+              "alternatives": [
+                "actor_position_and_causality_unknown"
+              ],
+              "conflicts": [],
+              "id": "H2",
+              "missing": [
+                "raw_pair_replay_unavailable",
+                "opposite_passive_side_not_observed_in_latest_source",
+                "same_venue_frozen_range_acceptance_unavailable",
+                "protocol_continuity_unknown"
+              ],
+              "passive": {
+                "activityCoverage": 0.999,
+                "coveredDurationMs": 59940,
+                "independentBins": 6,
+                "matchedNormalNotionalUsd": 1000000.0,
+                "pairedSideNormalNotionalUsd": 2000000.0,
+                "pairedTotalNormalNotionalUsd": 5000000.0,
+                "quantityBasis": "nq",
+                "replenishedNormalNotionalUsd": 250000.0
+              },
+              "persistence": null,
+              "priceBasis": "binance_perp_last",
+              "priceState": "same_direction",
+              "quantityBasis": "nq",
+              "returnConvention": "simple_bps",
+              "side": "passive_bid",
+              "sourceState": "established",
+              "support": [
+                "matched_passive_execution_and_replenishment"
+              ]
+            }
+          ],
+          "missing": [
+            "historical_source_pairing_detail_not_projected"
+          ],
+          "processConfirmed": false,
+          "processEvidenceScope": "existing_process_summary",
+          "processPriceBasis": "monitor_btc_composite_mid",
+          "sameVenueAcceptanceProven": false,
+          "schemaVersion": "cwm_behavior_explanation_v1",
+          "sourceAdmitted": true,
+          "sourceEventId": "synthetic-p12-H2-waiting",
+          "sourceKnownAtMs": 1800001805000,
+          "sourcePriceAccepted": true,
+          "sourceQualified": true,
+          "sourceQuality": true,
+          "support": [
+            "independent_closed_source_windows",
+            "matched_passive_execution_and_replenishment",
+            "matched_execution_with_limited_event_price_response",
+            "current_closed_price_accepts_observed_direction"
+          ],
+          "timing": {
+            "confirmationDelayMs": null,
+            "priceBasis": "monitor_btc_composite_mid",
+            "priceChangeBps": null,
+            "priceChangeUsd": null,
+            "reasonCodes": [
+              "confirmation_anchor_pending"
+            ],
+            "returnConvention": "simple_bps"
+          },
+          "validationStatus": "unvalidated",
+          "windowEndMs": 1800001800000,
+          "windowStartMs": 1800001740000
+        },
+        "behaviorStage": "waiting",
+        "canonicalGrade": "A",
+        "caseId": "cwm-execution-v2:cwm-behavior:BTC:downside_absorption:1800001800000",
+        "confirmationPrice": {
+          "reasonCodes": [
+            "confirmation_reference_not_observed"
+          ],
+          "receivedAtMs": null,
+          "source": "",
+          "sourceAtMs": null,
+          "status": "unavailable",
+          "unit": "USD",
+          "value": null
+        },
+        "confluence": {
+          "contradictingEvidence": [],
+          "coverageSemantics": "observed_sources_not_total_market_coverage",
+          "funding": {
+            "reasonCodes": [
+              "funding_kind_and_period_not_preserved"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "rate",
+            "value": null
+          },
+          "fundingDetails": [],
+          "fundingSources": [],
+          "leadLagStatus": "unknown",
+          "liquidationSampleBtc": {
+            "reasonCodes": [
+              "sampled_liquidation_scope_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "BTC",
+            "value": null
+          },
+          "missingReasons": [
+            "source_clock_offset_and_network_latency_not_estimated",
+            "oi_does_not_identify_actor_or_open_long_short",
+            "aligned_spot_flow_missing"
+          ],
+          "oi": {
+            "reasonCodes": [
+              "per_source_oi_units_or_contract_conversion_not_comparable"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "BTC",
+            "value": null
+          },
+          "oiDetails": [],
+          "oiSources": [],
+          "sources": [
+            {
+              "activityCoverage": 1.0,
+              "direction": "bullish",
+              "knownAtMs": 1800001805000,
+              "market": "perp",
+              "netNotionalUsd": 14000000.0,
+              "pricePath": {
+                "basis": "last_executed_trade_price",
+                "end": {
+                  "activationFenceMs": 1800001805000,
+                  "boundaryDistanceMs": 0,
+                  "eventAtMs": 1800001800000,
+                  "observedAtMs": 1800001800002,
+                  "price": 100100.0,
+                  "receivedAtMs": 1800001800001,
+                  "sampleCommitWitnessAtMs": 1800001800003,
+                  "transactionAtMs": 1800001800000
+                },
+                "expectedNativeSlots": 24,
+                "market": "perp",
+                "maxNativeGapMs": 2500,
+                "nativeSlotCoverage": 1.0,
+                "observedNativeSlots": 24,
+                "priceEligibility": "validated_aggtrade_including_zero_normal_quantity",
+                "responseBps": {
+                  "reasonCodes": [],
+                  "receivedAtMs": 1800001805000,
+                  "source": "binance_perp_last_price_basis_not_mid",
+                  "sourceAtMs": 1800001800000,
+                  "status": "available",
+                  "unit": "bps",
+                  "value": 10.0
+                },
+                "returnConvention": "simple_bps",
+                "samplingSemantics": "synthetic_endpoint_contract_not_raw_pair_replay",
+                "start": {
+                  "activationFenceMs": 1800001745000,
+                  "boundaryDistanceMs": 0,
+                  "eventAtMs": 1800001740000,
+                  "observedAtMs": 1800001740002,
+                  "price": 100000.0,
+                  "receivedAtMs": 1800001740001,
+                  "sampleCommitWitnessAtMs": 1800001740003,
+                  "transactionAtMs": 1800001740000
+                },
+                "venue": "binance",
+                "windowEndAtMs": 1800001800000,
+                "windowStartAtMs": 1800001740000
+              },
+              "priceResponseBps": {
+                "reasonCodes": [],
+                "receivedAtMs": 1800001805000,
+                "source": "binance_perp_last_price_basis_not_mid",
+                "sourceAtMs": 1800001800000,
+                "status": "available",
+                "unit": "bps",
+                "value": 10.0
+              },
+              "reasonCodes": [
+                "stored_version_known_time_not_original_network_receipt",
+                "activity_slot_coverage_not_feed_completeness"
+              ],
+              "sourceAtMs": 1800001800000,
+              "status": "available",
+              "venue": "binance",
+              "windowEndAtMs": 1800001800000,
+              "windowStartAtMs": 1800001740000
+            }
+          ],
+          "status": "unavailable",
+          "supportingEvidence": []
+        },
+        "currentPriceValidation": "accepted",
+        "deliveryAckAtMs": null,
+        "deliveryReferencePrice": {
+          "reasonCodes": [
+            "no_verified_real_delivery_ack"
+          ],
+          "receivedAtMs": null,
+          "source": "",
+          "sourceAtMs": null,
+          "status": "unavailable",
+          "unit": "USD",
+          "value": null
+        },
+        "direction": "unknown",
+        "evaluationSummary": null,
+        "eventAtMs": 1800001799999,
+        "executionProcessId": "cwm-execution-v2:cwm-behavior:BTC:downside_absorption:1800001800000",
+        "expiresAtMs": 1800001817000,
+        "firstSeenAtMs": 1800001805000,
+        "firstSeenPrice": {
+          "reasonCodes": [],
+          "receivedAtMs": 1800001805000,
+          "source": "monitor_btc_composite_mid",
+          "sourceAtMs": 1800001805000,
+          "status": "available",
+          "unit": "USD",
+          "value": 100400.0
+        },
+        "gradeProcessId": "synthetic-p12-grade-H2-waiting",
+        "invalidation": {
+          "boundary": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001807000,
+            "source": "monitor_btc_composite_mid",
+            "sourceAtMs": 1800001740000,
+            "status": "available",
+            "unit": "USD",
+            "value": 99950.0
+          },
+          "criteria": [
+            "two_closed_15s_medians_cross_actual_adverse_boundary",
+            "observed_break_then_two_closed_reentry_medians"
+          ],
+          "semantics": "existing_v2_two_closed_15s_medians_with_actual_dynamic_buffer;reentry_only_after_observed_break",
+          "status": "unconfirmed"
+        },
+        "messageUpdate": {
+          "observedAtMs": null,
+          "status": "unavailable",
+          "updatedAtMs": null
+        },
+        "missingReasons": [
+          "oi_unavailable_position_attribution_unknown",
+          "two_nonoverlapping_supported_windows_or_15_closed_minutes",
+          "temporally_adjacent_qualified_source_windows_or_15_closed_minutes",
+          "source_network_receipt_unknown_first_context_observation_used"
+        ],
+        "opportunity": {
+          "costAdjustedDistance": {
+            "reasonCodes": [
+              "versioned_execution_costs_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "currentOpposingTarget": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "distanceToInvalidation": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "distanceToOpposingZone": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "firstFrozenTarget": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "USD",
+            "value": null
+          },
+          "movedSinceFirstSeen": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001807000,
+            "source": "frozen_composite_structure_geometry",
+            "sourceAtMs": 1800001807000,
+            "status": "available",
+            "unit": "USD",
+            "value": 0.0
+          },
+          "progressToFrozenZone": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "ratio",
+            "value": null
+          },
+          "reasonCodes": [
+            "opposing_zone_or_causally_proven_buffered_invalidation_missing"
+          ],
+          "state": "insufficient_evidence",
+          "structuralRatio": {
+            "reasonCodes": [
+              "structure_or_reference_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "ratio",
+            "value": null
+          }
+        },
+        "pressure": {
+          "aggressiveBuyBtc": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "BTC",
+            "value": 420.0
+          },
+          "aggressiveBuyNotionalUsd": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "USD",
+            "value": 42000000.0
+          },
+          "aggressiveSellBtc": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "BTC",
+            "value": 280.0
+          },
+          "aggressiveSellNotionalUsd": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "USD",
+            "value": 28000000.0
+          },
+          "alignedResponseBps": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q+monitor_btc_composite_mid",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "bps",
+            "value": 5.977882015219798
+          },
+          "baselineMedianResponse": {
+            "reasonCodes": [
+              "aligned_window_not_observed"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "unavailable",
+            "unit": "bps_per_million_USD",
+            "value": null
+          },
+          "baselinePercentile": {
+            "reasonCodes": [
+              "fewer_than_200_independent_prior_same_scope_windows"
+            ],
+            "receivedAtMs": null,
+            "source": "",
+            "sourceAtMs": null,
+            "status": "insufficient_samples",
+            "unit": "percentile",
+            "value": null
+          },
+          "baselineSamples": 0,
+          "imbalance": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "ratio",
+            "value": 0.2
+          },
+          "interpretation": "observed_aligned_response",
+          "netNotionalUsd": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "USD",
+            "value": 14000000.0
+          },
+          "priceMoveBps": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q+monitor_btc_composite_mid",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "bps",
+            "value": 5.977882015219798
+          },
+          "responsePerMillionNet": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q+monitor_btc_composite_mid",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "bps_per_million_USD",
+            "value": 0.42699157251569986
+          },
+          "returnConvention": "log_bps",
+          "windowSec": 60
+        },
+        "receiptOutcomes": [],
+        "sourceEventId": "synthetic-p12-H2-waiting",
+        "sourceKnownAtMs": 1800001805000,
+        "structure": {
+          "currentPrice": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001807000,
+            "source": "monitor_btc_composite_mid",
+            "sourceAtMs": 1800001807000,
+            "status": "available",
+            "unit": "USD",
+            "value": 100400.0
+          },
+          "missingReasons": [
+            "price_level_history_insufficient",
+            "closed_utc_300s_composite_path_incomplete",
+            "closed_utc_900s_composite_path_incomplete",
+            "closed_utc_3600s_composite_path_incomplete",
+            "closed_utc_86400s_composite_path_incomplete"
+          ],
+          "priceValidationStatus": "accepted",
+          "v2BoundaryProven": true,
+          "volumeProfileStatus": "price_level_history_insufficient",
+          "vwap": {
+            "reasonCodes": [],
+            "receivedAtMs": 1800001805000,
+            "source": "synthetic_binance_perp_public_q_executed_sum_pq_over_sum_q",
+            "sourceAtMs": 1800001800000,
+            "status": "available",
+            "unit": "USD",
+            "value": 100000.0
+          },
+          "zones": [
+            {
+              "frozenAtMs": 1800001740000,
+              "kind": "prior_60s_median_low",
+              "knownAtMs": 1800001740000,
+              "lowerUsd": 100000.0,
+              "sampling": {
+                "coverage": 1.0,
+                "expectedSlots": 24,
+                "maxGapMs": 1000,
+                "observedSamples": 60,
+                "observedSlots": 24,
+                "slotMs": 2500
+              },
+              "source": "monitor_btc_composite_mid",
+              "sourceAtMs": 1800001740000,
+              "upperUsd": 100000.0,
+              "windowSec": 60
+            },
+            {
+              "frozenAtMs": 1800001740000,
+              "kind": "prior_60s_median_high",
+              "knownAtMs": 1800001740000,
+              "lowerUsd": 100000.0,
+              "sampling": {
+                "coverage": 1.0,
+                "expectedSlots": 24,
+                "maxGapMs": 1000,
+                "observedSamples": 60,
+                "observedSlots": 24,
+                "slotMs": 2500
+              },
+              "source": "monitor_btc_composite_mid",
+              "sourceAtMs": 1800001740000,
+              "upperUsd": 100000.0,
+              "windowSec": 60
+            }
+          ]
+        },
+        "timeline": []
+      },
+      "gradeAnchor": {
+        "canonicalGrade": "A",
+        "causalCutoffMs": 1800001800000,
+        "gradeProcessId": "synthetic-p12-grade-H2-waiting",
+        "provenance": "test_only_typed_GradeAssociation_validated_by_ContextInputs_and_projected_by_build_snapshot_with_source",
+        "sourceEventId": "synthetic-p12-H2-waiting",
+        "synthetic": true
+      },
+      "id": "H2_waiting",
+      "source": {
+        "activeContractSources": [
+          "binance"
+        ],
+        "activeSources": {
+          "activeContractSources": [],
+          "configuredContractSources": [],
+          "contract": [],
+          "eligibleContractSources": [],
+          "spot": [],
+          "thresholdProfile": "",
+          "thresholdProfileReason": ""
+        },
+        "analysisOnly": true,
+        "baseAsset": "",
+        "classificationReasons": [],
+        "classificationVersion": "",
+        "cluster": {
+          "clusterId": "",
+          "dominantIntent": "single_signal",
+          "durationMs": 0,
+          "intensity": 0.0,
+          "priceRangePct": null,
+          "signalCount": 1,
+          "startedAt": 0,
+          "updatedAt": 0
+        },
+        "configuredContractSources": [],
+        "contractScore": null,
+        "currentMarketPriceUsd": null,
+        "dataQuality": 95,
+        "direction": "buy",
+        "discordEligible": false,
+        "discordReason": "candidate",
+        "discordSent": false,
+        "discordSentAt": null,
+        "discordWouldSend": false,
+        "displaySignalType": "",
+        "dominance": 0.2,
+        "dominantVenueNetContributionShare": null,
+        "dynamicBaselineBtc": null,
+        "dynamicMultiple": null,
+        "dynamicThresholdLevel": "",
+        "dynamicThresholds": {
+          "followPct": 0.05,
+          "microVolatilityPct": null,
+          "noFollowPct": 0.02,
+          "strongFollowPct": 0.0,
+          "volatilitySampleCount": 0,
+          "volatilitySource": "",
+          "volatilityStale": false
+        },
+        "eligibleContractSources": [],
+        "eventLifecycle": {
+          "displaySnapshotKind": "",
+          "eventId": "",
+          "flowStartTime": 0,
+          "lastUpdateTime": 0,
+          "latestSnapshot": null,
+          "latestSnapshotTs": 0,
+          "latestWindowVolumeBtc": 0.0,
+          "netOiDeltaBtc": null,
+          "oiAccumulated": 0.0,
+          "peakAbsOiDeltaBtc": null,
+          "peakSnapshot": null,
+          "peakSnapshotTs": 0,
+          "peakWindowVolumeBtc": 0.0,
+          "startTime": 0,
+          "status": "active",
+          "uniqueTurnoverAvailable": false,
+          "uniqueTurnoverBtc": null,
+          "uniqueTurnoverNotionalUsd": null,
+          "uniqueTurnoverReason": null,
+          "updateCount": 0,
+          "volumeAccumulated": 0.0
+        },
+        "eventQuality": {
+          "falseEventFlags": [],
+          "mergeSimilarityScore": 1.0,
+          "qualityScore": 1.0,
+          "valid": true
+        },
+        "evidence": {
+          "degradationReasons": [],
+          "dynamicMultiple": {
+            "state": "missing"
+          },
+          "evidenceDegraded": false,
+          "evidenceReason": null,
+          "funding": {
+            "state": "missing"
+          },
+          "liquidationReason": null,
+          "liquidationStatus": "",
+          "multiExchangeConfirmation": {
+            "state": "missing"
+          },
+          "oi": {
+            "state": "missing"
+          },
+          "percentileLevel": {
+            "state": "missing"
+          }
+        },
+        "exchanges": [
+          {
+            "buyNotionalUsd": 42000000.0,
+            "buyShare": 0.6,
+            "buyVolumeBtc": 420.0,
+            "dominance": 0.2,
+            "exchange": "binance",
+            "netContributionShare": 1.0,
+            "netVolumeBtc": 140.0,
+            "sellNotionalUsd": 28000000.0,
+            "sellShare": 0.4,
+            "sellVolumeBtc": 280.0,
+            "totalNotionalUsd": 70000000.0,
+            "totalVolumeBtc": 700.0,
+            "tradeCount": 120
+          }
+        ],
+        "executionEnabled": false,
+        "finalResult": "candidate",
+        "flowDirection": "balanced",
+        "fundingBias": null,
+        "fundingRate": null,
+        "id": "synthetic-p12-H2-waiting",
+        "impactGradeState": null,
+        "impactGradeVersion": null,
+        "impactLevel": null,
+        "impactReasonCodes": [],
+        "impactScore": null,
+        "impactZScore": null,
+        "intentConfidence": 0,
+        "isStrongMainForceIntent": false,
+        "legacySignalType": "",
+        "liquidationForce": {
+          "activeZone": "neutral",
+          "cascadeIntensity": 0,
+          "estimatedForcedSizeUsd": 0.0,
+          "flowAttribution": {
+            "dominantDriver": "active_flow_unattributed",
+            "liquidationPct": 0.0,
+            "retailPct": 0.0,
+            "semantics": "participant_identity_unavailable_sampled_liquidations_only",
+            "unknownPct": 1.0,
+            "whalePct": 0.0
+          },
+          "longLiquidationPressure": 0,
+          "priceImpact": {
+            "liquidationCascade": 0.0,
+            "passiveAbsorption": 0.0,
+            "stopLossSweep": 0.0,
+            "whaleImpact": 0.0
+          },
+          "primaryDriver": "active_flow_unattributed",
+          "shortSqueezePressure": 0,
+          "stopHuntProbability": 0,
+          "zones": []
+        },
+        "liquidationLongBtc": 0.0,
+        "liquidationNotionalUsd": 0.0,
+        "liquidationRatio": null,
+        "liquidationShortBtc": 0.0,
+        "liquidationSuspected": false,
+        "mainExchange": "binance",
+        "mainForceScore": null,
+        "marketDriver": {
+          "components": [],
+          "derivativesPressurePct": 0.0,
+          "interpretation": "主导行为证据不足，交易者身份不可识别。",
+          "liquidityForcingPct": 0.0,
+          "marketState": "unknown",
+          "primaryDriver": "active_flow_unattributed",
+          "reflexivityPct": 0.0,
+          "whaleIntentPct": 0.0
+        },
+        "marketType": "perp",
+        "mergedFrom": [],
+        "multiExchangeConfirmed": false,
+        "multiHorizonImpact": null,
+        "netVolume": 0.0,
+        "netVolumeBtc": 140.0,
+        "normalizedStrength": null,
+        "oiAvailable": false,
+        "oiBias": null,
+        "oiChange1mBtc": null,
+        "oiChange5mBtc": null,
+        "oiChangePct": null,
+        "oiConsistentSources": [],
+        "oiContext": "oi_unavailable",
+        "oiContextLabel": "",
+        "oiCrossExchangeConsensus": null,
+        "oiDelta": null,
+        "oiDeltaPct": null,
+        "oiEvidenceDegraded": false,
+        "oiEvidenceReason": null,
+        "oiExcludedSources": [],
+        "oiReason": null,
+        "oiSourceCoverageChanged": false,
+        "orderPriceUsd": 100000.0,
+        "passiveExecution": {
+          "assessedAtMs": 1800001799999,
+          "coverage": 0.999,
+          "coverageSemantics": "activity_slot_coverage_not_feed_completeness",
+          "discovery": {
+            "coveredDurationMs": 59940,
+            "firstIntervalStartMs": 1800001740000,
+            "lastIntervalEndMs": 1800001799999,
+            "pairedSideNormalNotionalUsd": 2000000.0,
+            "pairedTotalNormalNotionalUsd": 5000000.0,
+            "semantics": "side_specific_refill_not_global_taker_dominance",
+            "takerSideShare": 0.4
+          },
+          "independentBins": 6,
+          "matchedNotionalUsd": 1000000.0,
+          "reasons": [
+            "visible_normal_quantity_transaction_clock",
+            "side_specific_refill_not_global_taker_dominance"
+          ],
+          "replenishedNotionalUsd": 250000.0,
+          "side": "buy",
+          "status": "supported",
+          "version": "binance_passive_side_v3",
+          "windowSec": 60
+        },
+        "percentileLevel": null,
+        "persistence": {
+          "persistenceScore": 0.0,
+          "redundantReason": "",
+          "redundantWithPrevious": false,
+          "regimeStability": 1.0,
+          "signalHalfLifeMs": 60000
+        },
+        "priceDeviationFiltered": false,
+        "priceDeviationPct": null,
+        "priceEfficiency": 0.0,
+        "priceEfficiencyVersion": "",
+        "priceMove15sPct": null,
+        "priceMove30sPct": null,
+        "priceMove5sPct": null,
+        "priceMovePct": 0.0,
+        "priceResponseType": "no_clear_response",
+        "priceResponseTypeV2": "no_clear_response",
+        "priceReversalRatio": null,
+        "quantityUnit": "",
+        "readOnly": true,
+        "score": 50,
+        "scoreBreakdown": {
+          "dataQualityScore": 0.0,
+          "directionalStrengthScore": 0.0,
+          "dominantVenueScore": 0.0,
+          "dynamicAnomalyScore": 0.0,
+          "finalScore": 0.0,
+          "multiSourceScore": 0.0,
+          "notionalScore": 0.0,
+          "oiContextScore": 0.0,
+          "penaltyScore": 0.0,
+          "priceResponseScore": 0.0,
+          "volumeScore": 0.0
+        },
+        "semanticMismatch": false,
+        "severity": "medium",
+        "signalLabel": null,
+        "signalLevel": null,
+        "signalType": "aggressive_buy",
+        "sourceRole": "primary",
+        "spotConfirmation": {
+          "coinbasePremiumPct": null,
+          "confirmationType": "confirms_contract_direction",
+          "direction": "buy",
+          "dominance": null,
+          "finalResult": null,
+          "latestSignalAt": 1800001799999,
+          "latestSignalId": null,
+          "netVolumeBtc": null,
+          "score": 80,
+          "severity": null,
+          "signalType": null,
+          "status": "confirmed",
+          "totalVolumeBtc": null
+        },
+        "spotScore": null,
+        "structureInterpretation": "downside_absorption",
+        "symbol": "BTC",
+        "thresholdProfile": "three_exchange",
+        "thresholdProfileReason": "",
+        "totalNotionalUsd": 70000000.0,
+        "totalVolume": 0.0,
+        "totalVolumeBtc": 700.0,
+        "trajectory": {
+          "actions": [],
+          "aggressivenessCurve": [],
+          "conclusion": "",
+          "durationMs": 0,
+          "endTs": 0,
+          "intent": "unknown",
+          "regimePath": [],
+          "startTs": 0,
+          "stealthProfile": {
+            "crossExchangeDispersion": 0.0,
+            "entropy": 0.0,
+            "fragmentation": 0.0,
+            "gamma": 0.0
+          },
+          "trajectoryId": ""
+        },
+        "ts": 1800001799999,
+        "whaleAction": {
+          "actionType": "unknown",
+          "exchange": "unknown",
+          "priceImpact": 0.0,
+          "symbol": "",
+          "ts": 0,
+          "volume": 0.0
+        },
+        "windowSec": 60
+      },
+      "sourceRows": [
+        {
+          "activeContractSources": [
+            "binance"
+          ],
+          "activeSources": {
+            "activeContractSources": [],
+            "configuredContractSources": [],
+            "contract": [],
+            "eligibleContractSources": [],
+            "spot": [],
+            "thresholdProfile": "",
+            "thresholdProfileReason": ""
+          },
+          "analysisOnly": true,
+          "baseAsset": "",
+          "classificationReasons": [],
+          "classificationVersion": "",
+          "cluster": {
+            "clusterId": "",
+            "dominantIntent": "single_signal",
+            "durationMs": 0,
+            "intensity": 0.0,
+            "priceRangePct": null,
+            "signalCount": 1,
+            "startedAt": 0,
+            "updatedAt": 0
+          },
+          "configuredContractSources": [],
+          "contractScore": null,
+          "currentMarketPriceUsd": null,
+          "dataQuality": 95,
+          "direction": "buy",
+          "discordEligible": false,
+          "discordReason": "candidate",
+          "discordSent": false,
+          "discordSentAt": null,
+          "discordWouldSend": false,
+          "displaySignalType": "",
+          "dominance": 0.2,
+          "dominantVenueNetContributionShare": null,
+          "dynamicBaselineBtc": null,
+          "dynamicMultiple": null,
+          "dynamicThresholdLevel": "",
+          "dynamicThresholds": {
+            "followPct": 0.05,
+            "microVolatilityPct": null,
+            "noFollowPct": 0.02,
+            "strongFollowPct": 0.0,
+            "volatilitySampleCount": 0,
+            "volatilitySource": "",
+            "volatilityStale": false
+          },
+          "eligibleContractSources": [],
+          "eventLifecycle": {
+            "displaySnapshotKind": "",
+            "eventId": "",
+            "flowStartTime": 0,
+            "lastUpdateTime": 0,
+            "latestSnapshot": null,
+            "latestSnapshotTs": 0,
+            "latestWindowVolumeBtc": 0.0,
+            "netOiDeltaBtc": null,
+            "oiAccumulated": 0.0,
+            "peakAbsOiDeltaBtc": null,
+            "peakSnapshot": null,
+            "peakSnapshotTs": 0,
+            "peakWindowVolumeBtc": 0.0,
+            "startTime": 0,
+            "status": "active",
+            "uniqueTurnoverAvailable": false,
+            "uniqueTurnoverBtc": null,
+            "uniqueTurnoverNotionalUsd": null,
+            "uniqueTurnoverReason": null,
+            "updateCount": 0,
+            "volumeAccumulated": 0.0
+          },
+          "eventQuality": {
+            "falseEventFlags": [],
+            "mergeSimilarityScore": 1.0,
+            "qualityScore": 1.0,
+            "valid": true
+          },
+          "evidence": {
+            "degradationReasons": [],
+            "dynamicMultiple": {
+              "state": "missing"
+            },
+            "evidenceDegraded": false,
+            "evidenceReason": null,
+            "funding": {
+              "state": "missing"
+            },
+            "liquidationReason": null,
+            "liquidationStatus": "",
+            "multiExchangeConfirmation": {
+              "state": "missing"
+            },
+            "oi": {
+              "state": "missing"
+            },
+            "percentileLevel": {
+              "state": "missing"
+            }
+          },
+          "exchanges": [
+            {
+              "buyNotionalUsd": 42000000.0,
+              "buyShare": 0.6,
+              "buyVolumeBtc": 420.0,
+              "dominance": 0.2,
+              "exchange": "binance",
+              "netContributionShare": 1.0,
+              "netVolumeBtc": 140.0,
+              "sellNotionalUsd": 28000000.0,
+              "sellShare": 0.4,
+              "sellVolumeBtc": 280.0,
+              "totalNotionalUsd": 70000000.0,
+              "totalVolumeBtc": 700.0,
+              "tradeCount": 120
+            }
+          ],
+          "executionEnabled": false,
+          "finalResult": "candidate",
+          "flowDirection": "balanced",
+          "fundingBias": null,
+          "fundingRate": null,
+          "id": "synthetic-p12-H2-waiting",
+          "impactGradeState": null,
+          "impactGradeVersion": null,
+          "impactLevel": null,
+          "impactReasonCodes": [],
+          "impactScore": null,
+          "impactZScore": null,
+          "intentConfidence": 0,
+          "isStrongMainForceIntent": false,
+          "legacySignalType": "",
+          "liquidationForce": {
+            "activeZone": "neutral",
+            "cascadeIntensity": 0,
+            "estimatedForcedSizeUsd": 0.0,
+            "flowAttribution": {
+              "dominantDriver": "active_flow_unattributed",
+              "liquidationPct": 0.0,
+              "retailPct": 0.0,
+              "semantics": "participant_identity_unavailable_sampled_liquidations_only",
+              "unknownPct": 1.0,
+              "whalePct": 0.0
+            },
+            "longLiquidationPressure": 0,
+            "priceImpact": {
+              "liquidationCascade": 0.0,
+              "passiveAbsorption": 0.0,
+              "stopLossSweep": 0.0,
+              "whaleImpact": 0.0
+            },
+            "primaryDriver": "active_flow_unattributed",
+            "shortSqueezePressure": 0,
+            "stopHuntProbability": 0,
+            "zones": []
+          },
+          "liquidationLongBtc": 0.0,
+          "liquidationNotionalUsd": 0.0,
+          "liquidationRatio": null,
+          "liquidationShortBtc": 0.0,
+          "liquidationSuspected": false,
+          "mainExchange": "binance",
+          "mainForceScore": null,
+          "marketDriver": {
+            "components": [],
+            "derivativesPressurePct": 0.0,
+            "interpretation": "主导行为证据不足，交易者身份不可识别。",
+            "liquidityForcingPct": 0.0,
+            "marketState": "unknown",
+            "primaryDriver": "active_flow_unattributed",
+            "reflexivityPct": 0.0,
+            "whaleIntentPct": 0.0
+          },
+          "marketType": "perp",
+          "mergedFrom": [],
+          "multiExchangeConfirmed": false,
+          "multiHorizonImpact": null,
+          "netVolume": 0.0,
+          "netVolumeBtc": 140.0,
+          "normalizedStrength": null,
+          "oiAvailable": false,
+          "oiBias": null,
+          "oiChange1mBtc": null,
+          "oiChange5mBtc": null,
+          "oiChangePct": null,
+          "oiConsistentSources": [],
+          "oiContext": "oi_unavailable",
+          "oiContextLabel": "",
+          "oiCrossExchangeConsensus": null,
+          "oiDelta": null,
+          "oiDeltaPct": null,
+          "oiEvidenceDegraded": false,
+          "oiEvidenceReason": null,
+          "oiExcludedSources": [],
+          "oiReason": null,
+          "oiSourceCoverageChanged": false,
+          "orderPriceUsd": 100000.0,
+          "passiveExecution": {
+            "assessedAtMs": 1800001799999,
+            "coverage": 0.999,
+            "coverageSemantics": "activity_slot_coverage_not_feed_completeness",
+            "discovery": {
+              "coveredDurationMs": 59940,
+              "firstIntervalStartMs": 1800001740000,
+              "lastIntervalEndMs": 1800001799999,
+              "pairedSideNormalNotionalUsd": 2000000.0,
+              "pairedTotalNormalNotionalUsd": 5000000.0,
+              "semantics": "side_specific_refill_not_global_taker_dominance",
+              "takerSideShare": 0.4
+            },
+            "independentBins": 6,
+            "matchedNotionalUsd": 1000000.0,
+            "reasons": [
+              "visible_normal_quantity_transaction_clock",
+              "side_specific_refill_not_global_taker_dominance"
+            ],
+            "replenishedNotionalUsd": 250000.0,
+            "side": "buy",
+            "status": "supported",
+            "version": "binance_passive_side_v3",
+            "windowSec": 60
+          },
+          "percentileLevel": null,
+          "persistence": {
+            "persistenceScore": 0.0,
+            "redundantReason": "",
+            "redundantWithPrevious": false,
+            "regimeStability": 1.0,
+            "signalHalfLifeMs": 60000
+          },
+          "priceDeviationFiltered": false,
+          "priceDeviationPct": null,
+          "priceEfficiency": 0.0,
+          "priceEfficiencyVersion": "",
+          "priceMove15sPct": null,
+          "priceMove30sPct": null,
+          "priceMove5sPct": null,
+          "priceMovePct": 0.0,
+          "priceResponseType": "no_clear_response",
+          "priceResponseTypeV2": "no_clear_response",
+          "priceReversalRatio": null,
+          "quantityUnit": "",
+          "readOnly": true,
+          "score": 50,
+          "scoreBreakdown": {
+            "dataQualityScore": 0.0,
+            "directionalStrengthScore": 0.0,
+            "dominantVenueScore": 0.0,
+            "dynamicAnomalyScore": 0.0,
+            "finalScore": 0.0,
+            "multiSourceScore": 0.0,
+            "notionalScore": 0.0,
+            "oiContextScore": 0.0,
+            "penaltyScore": 0.0,
+            "priceResponseScore": 0.0,
+            "volumeScore": 0.0
+          },
+          "semanticMismatch": false,
+          "severity": "medium",
+          "signalLabel": null,
+          "signalLevel": null,
+          "signalType": "aggressive_buy",
+          "sourceRole": "primary",
+          "spotConfirmation": {
+            "coinbasePremiumPct": null,
+            "confirmationType": "confirms_contract_direction",
+            "direction": "buy",
+            "dominance": null,
+            "finalResult": null,
+            "latestSignalAt": 1800001799999,
+            "latestSignalId": null,
+            "netVolumeBtc": null,
+            "score": 80,
+            "severity": null,
+            "signalType": null,
+            "status": "confirmed",
+            "totalVolumeBtc": null
+          },
+          "spotScore": null,
+          "structureInterpretation": "downside_absorption",
+          "symbol": "BTC",
+          "thresholdProfile": "three_exchange",
+          "thresholdProfileReason": "",
+          "totalNotionalUsd": 70000000.0,
+          "totalVolume": 0.0,
+          "totalVolumeBtc": 700.0,
+          "trajectory": {
+            "actions": [],
+            "aggressivenessCurve": [],
+            "conclusion": "",
+            "durationMs": 0,
+            "endTs": 0,
+            "intent": "unknown",
+            "regimePath": [],
+            "startTs": 0,
+            "stealthProfile": {
+              "crossExchangeDispersion": 0.0,
+              "entropy": 0.0,
+              "fragmentation": 0.0,
+              "gamma": 0.0
+            },
+            "trajectoryId": ""
+          },
+          "ts": 1800001799999,
+          "whaleAction": {
+            "actionType": "unknown",
+            "exchange": "unknown",
+            "priceImpact": 0.0,
+            "symbol": "",
+            "ts": 0,
+            "volume": 0.0
+          },
+          "windowSec": 60
+        }
+      ],
+      "synthetic": true,
+      "verification": {
+        "actualSourceQualified": true,
+        "legacyParentUnchanged": true,
+        "sourceProcessWindowIdentityMatched": true,
+        "typedSerdeRoundtrip": true
+      }
+    }
+  ],
+  "clock": {
+    "evidenceCutoffMs": 1800001807000,
+    "featureRetentionMs": 10000,
+    "researchCollectionAnchorMs": 1800001807000,
+    "sourceClosureDelayMs": 5000,
+    "windowEndMs": 1800001800000
+  },
+  "constructor": "build_execution_processes -> build_snapshot_with_source -> serde_json",
+  "generator": "tests/behavior_explanation_export_tests.rs::export_full_rust_generated_synthetic_contract",
+  "sampleSemantics": "synthetic_engineering_contract_not_natural_market_or_prediction_validation",
+  "schemaVersion": "behavior_explanation_full_synthetic_v1",
+  "synthetic": true
+}

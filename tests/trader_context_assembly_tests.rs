@@ -1,0 +1,8 @@
+#![recursion_limit="512"]
+#[path="support/trader_context_inputs.rs"]mod inputs;
+use btc_toxic_flow_monitor_rs::contract_whale_monitor::trader_context::{snapshot::build_snapshot,types::*,TraderContextRuntime};
+#[test]fn a_real_execution_case_assembles_without_borrowing_neighbor_grade(){let mut i=inputs::input();let s=build_snapshot(&i).unwrap();assert_eq!(s.cases.len(),1);let c=&s.cases[0];assert_eq!(c.source_event_id,"b");assert_eq!(c.execution_process_id,i.execution.as_ref().unwrap().process.process_id);assert_eq!(c.canonical_grade,None);assert!(c.pressure.is_some());assert!(c.structure.is_some());assert!(c.opportunity.is_some());assert!(c.confluence.is_some());assert_eq!(s.forecast_status,"unvalidated");
+ i.grade=Some(GradeAssociation{source_event_id:"b".into(),grade_process_id:"own_v1".into(),causal_cutoff_ms:i.source_at_ms+1,grade:"B".into()});assert_eq!(build_snapshot(&i).unwrap().cases[0].canonical_grade,Some("B".into()));
+ i.grade.as_mut().unwrap().source_event_id="neighbor".into();assert!(matches!(build_snapshot(&i),Err(ContextBuildError::SourceMismatch)));
+}
+#[test]fn cached_case_retracts_direction_after_its_price_expires_even_before_global_expiry(){let i=inputs::input();let mut s=build_snapshot(&i).unwrap();s.calculated_at_ms=Some(i.cutoff_ms+1);s.published_at_ms=Some(i.cutoff_ms+1);let rt=TraderContextRuntime::default();assert!(rt.publish(s,i.cutoff_ms+1));let stale=rt.snapshot(true,i.cutoff_ms+11000);assert_eq!(stale.data_state,DataState::Fresh);assert_eq!(stale.cases.len(),1);assert_eq!(stale.cases[0].direction,Direction::Unknown);assert_eq!(stale.cases[0].structure.as_ref().unwrap().current_price.value,None);assert_eq!(stale.cases[0].opportunity.as_ref().unwrap().state,OpportunityState::InsufficientEvidence);}

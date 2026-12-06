@@ -1,0 +1,20 @@
+{
+  "classification": "SYNTHETIC_ENGINEERING_FIXTURE_NOT_NATURAL_OR_DELIVERED",
+  "identityOnlyNotExchangeAuthenticity": true,
+  "files": {
+    "scripts/contract_price_recompute.py": "154763658eecf46fe5d44cffeed700e35767e16cf2efe2aaf33a0289925aab5d",
+    "tests/test_contract_price_recompute.py": "2af91ae1ee4b0b5979d58fd54d33ff6b1af5a0256f3e64c0c0a9e7a9781f3b2c",
+    "tests/fixtures/contract_price_synthetic_v1.json": "60661116956b198108aa72076ae675c7f97ee3c87f6987546f367d053c9eba02",
+    "tests/fixtures/contract_price_synthetic_v1.expected.json": "06bc29acee62db1915f5e13b2d7fa90b9c91d2d60a8a294e804b21f233061431"
+  },
+  "command": "python scripts/contract_price_recompute.py tests/fixtures/contract_price_synthetic_v1.json",
+  "bounds": {
+    "maxBytes": 1048576,
+    "maxRawRows": 2000,
+    "maxGaps": 2000
+  },
+  "network": false,
+  "database": false,
+  "naturalSamples": 0,
+  "deliveryReceipts": 0
+}
