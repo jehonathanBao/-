@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useState } from "react";
 import ContractFlowView from "./data-stream/ContractFlowView.jsx";
 import BtcOrderbookWallPanel from "./BtcOrderbookWallPanel.jsx";
 import BtcTradingDesk from "./BtcTradingDesk.jsx";
-import { isVolumeRatingSnapshot, normalizeSavedRatingEvidence, volumeRatingLabel, volumeRatingMatchesGrade, volumeRatingTimeframe } from "../api/contractWhaleRatingEvidence.js";
+import { isVolumeRatingSnapshot, normalizeSavedRatingEvidence, volumeRatingGradeText, volumeRatingLabel, volumeRatingMatchesGrade, volumeRatingTimeframe } from "../api/contractWhaleRatingEvidence.js";
 import {
   CWM_MAX_PRICE_DEVIATION_PCT,
   fetchContractEventDebugCounts,
@@ -2641,7 +2641,7 @@ function HiddenContractEventsPanel({ items, loading }) {
                 <HeaderCell>价格</HeaderCell>
                 <HeaderCell>偏离比例</HeaderCell>
                 <HeaderCell title={CONTRACT_CLASSIFICATION_TOOLTIP}>类型</HeaderCell>
-                <HeaderCell>事件重要性</HeaderCell>
+                <HeaderCell>量能评级</HeaderCell>
                 <HeaderCell>说明</HeaderCell>
               </tr>
             </thead>
@@ -2726,7 +2726,7 @@ const ContractEventTapeTable = memo(function ContractEventTapeTable({
           <TapeHeaderCell>时间</TapeHeaderCell>
           <TapeHeaderCell>市场 / 事件</TapeHeaderCell>
           <TapeHeaderCell>方向</TapeHeaderCell>
-          <TapeHeaderCell>事件重要性</TapeHeaderCell>
+          <TapeHeaderCell>量能评级</TapeHeaderCell>
           <TapeHeaderCell title={volumeTooltip}>{volumeLabel}</TapeHeaderCell>
           <TapeHeaderCell>净流量</TapeHeaderCell>
           <TapeHeaderCell>名义价值</TapeHeaderCell>
@@ -2863,7 +2863,7 @@ const RawSignalDebugTable = memo(function RawSignalDebugTable({ items, onOpenSig
           <HeaderCell>检测强度（内部）</HeaderCell>
           <HeaderCell>事件窗口</HeaderCell>
           <HeaderCell>质量</HeaderCell>
-          <HeaderCell>事件重要性</HeaderCell>
+          <HeaderCell>量能评级</HeaderCell>
           <HeaderCell title={volumeTooltip}>{volumeLabel}</HeaderCell>
           <HeaderCell>价格</HeaderCell>
           <HeaderCell>价格偏离</HeaderCell>
@@ -3582,7 +3582,7 @@ export function ContractWhaleDetailModal({ signal, relatedSignals, summary, onCl
         </div>
 
         <div className="contract-detail-summary" data-testid="contract-detail-summary">
-          <ContractDetailMetric label="事件重要性" value={`${resolveImpactDisplay(signal).impactGrade} · ${resolveImpactDisplay(signal).impactGradeState}`} />
+          <ContractDetailMetric label={resolveImpactDisplay(signal).isVolumeRating ? "量能评级" : "事件重要性"} value={`${resolveImpactDisplay(signal).impactGrade}${resolveImpactDisplay(signal).isVolumeRating && resolveImpactDisplay(signal).impactGrade === "S" ? " 候选" : ""} · ${resolveImpactDisplay(signal).impactGradeState}`} />
           <ContractDetailMetric label="事件状态" value={eventLifecycleStatus(signal) === "closed" ? "CLOSED" : "ACTIVE"} />
           <ContractDetailMetric
             label={signal.displayVolumeLabel || signal.finalEvent?.displayVolumeLabel || `总流量 ${quantityUnit}`}
@@ -3867,7 +3867,7 @@ export function ContractWhaleDetailModal({ signal, relatedSignals, summary, onCl
               {signal.discordSent === true && <p>{receiptBeforeEvent ? "关联通知记录早于此事件时间；时间未校准，无法确认包含当前评级。" : "仅有本地关联发送记录，是否包含当前评级及外部收件尚未核实。"}</p>}
               <DetailGrid
                 rows={[
-                  ["事件重要性", `${resolveImpactDisplay(signal).impactGrade} · ${resolveImpactDisplay(signal).impactGradeState}`],
+                  ["主展示评级", `${resolveImpactDisplay(signal).isVolumeRating ? "量能" : "重要性"} ${resolveImpactDisplay(signal).impactGrade}${resolveImpactDisplay(signal).isVolumeRating && resolveImpactDisplay(signal).impactGrade === "S" ? " 候选" : ""} · ${resolveImpactDisplay(signal).impactGradeState}`],
                   ["评级证据", discordImpactLabel(signal)],
                   ["推送原因", discordReasonLabel(signal)],
                   ["Gate Result", signal.discordEligible ? "可进入推送判断" : "仅展示"],
@@ -4155,7 +4155,7 @@ function ContractWhaleFilters({ filters, lockedSymbol, onChange }) {
         <option value="abs500">大于 500（正负）</option>
         <option value="abs1000">大于 1000（正负）</option>
       </FilterSelect>
-      <FilterSelect label="事件重要性" value={filters.impact_level || "all"} onChange={(value) => update("impact_level", value)}>
+      <FilterSelect label="量能评级" value={filters.impact_level || "all"} onChange={(value) => update("impact_level", value)}>
         <option value="all">全部</option>
         <option value="S">S</option>
         <option value="A">A</option>
@@ -5344,13 +5344,31 @@ function volumeRatingReasonText(impact) {
   return volume.reasonCodes.map(volumeReasonLabel).join("；") || "量能证据不足";
 }
 
+function volumeGradeToneClass(grade) {
+  // S is an uncalibrated 4h candidate: amber, not calibrated EXTREME rose.
+  if (grade === "S") return "text-amber-300";
+  if (grade === "A") return "text-red-300";
+  if (grade === "B") return "text-yellow-200";
+  if (grade === "C") return "text-slate-300";
+  return "text-slate-400";
+}
+
+function volumeOutboundGateNote(item, impact) {
+  if (!impact?.isVolumeRating) return null;
+  if (!["B", "A", "S"].includes(impact.impactGrade)) return null;
+  if (item?.discordSent === true) return null;
+  const reason = discordReasonLabel(item);
+  if (!reason || reason === "N/A") return null;
+  return <span className="block text-[10px] text-amber-300">未外发 · {reason}</span>;
+}
+
 function impactNormalizationBadge(item) {
   const impact = resolveImpactDisplay(item);
   if (impact.isVolumeRating) {
     const volume = impact.impactEvidence?.volumeRating;
     return <span className="contract-impact-badge block">
-      <span className={`block text-xs font-bold ${signalLevelClass(impact.signalLevel)}`}>
-        {impact.impactGrade === "UNRATED" ? "量能未评级" : `量能评级 ${impact.impactGrade}`}
+      <span className={`block text-xs font-bold ${volumeGradeToneClass(impact.impactGrade)}`}>
+        {volumeRatingGradeText(impact.impactGrade)}
       </span>
       <span className="block text-[10px] text-cyan-300">{volumeRatingTimeframe(impact.impactGrade)} · 粗估</span>
       {impact.impactGrade !== "UNRATED" ? <>
@@ -5359,6 +5377,7 @@ function impactNormalizationBadge(item) {
         <span className="block text-[10px] text-slate-400">绝对净差 {savedNativeVolume(volume.absNetVolumeBase, volume.symbol)}</span>
       </> : <span className="block text-[10px] text-amber-300">{volumeRatingReasonText(impact)}</span>}
       {impact.impactGrade === "S" ? <span className="block text-[10px] text-amber-300">4h 候选 / 外推 · 尚未统计校准</span> : null}
+      {volumeOutboundGateNote(item, impact)}
     </span>;
   }
   const behavior = impact.impactEvidence?.behaviorRating;
@@ -6382,6 +6401,14 @@ function discordReasonLabel(item) {
   if (reason === "btc_high_gate") return "BTC High gate";
   if (reason === "high_score_multi_exchange") return "高分多平台确认";
   if (reason === "high_primary_source_extreme") return "主交易所极端冲击";
+  if (reason === "c_grade_display_only") return "C 仅展示不推送";
+  if (reason === "btc_behavior_not_confirmed") return "行为未确认";
+  if (reason === "btc_behavior_phase_required") return "等待行为阶段确认";
+  if (reason === "behavior_phase_invalid") return "行为阶段无效";
+  if (reason === "behavior_phase_expired") return "行为阶段已过期";
+  if (reason === "sustained_candidate_display_only") return "持续观察候选仅展示";
+  if (reason === "liquidation_inferred_display_only") return "推断强平仅展示";
+  if (reason === "cached_before_boot_display_only") return "启动前缓存仅展示";
   if (reason === "data_quality_low" || reason === "data_quality_display_only") return "数据质量不足";
   if (reason === "warmup_collect_only") return "Warmup collect only";
   if (reason === "display_only" || reason === "medium_observe_only" || reason === "observe_only") {

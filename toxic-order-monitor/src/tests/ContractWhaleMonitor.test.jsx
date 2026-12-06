@@ -1325,7 +1325,7 @@ describe("ContractWhaleMonitor", () => {
     const volume = volumeRatedSignal({ grade, symbol, windowSec });
     volume.impactEvidence.behaviorRating = { policyVersion: "btc_behavior_grade_v1", behavior: "persistent_buy_pressure", marketImpactGrade: "S" };
     const tape = await renderImpactAssessment(volume);
-    expect(tape).toHaveTextContent(`量能评级 ${grade}`);
+    expect(tape).toHaveTextContent(grade === "S" ? "量能评级 S 候选" : `量能评级 ${grade}`);
     expect(tape).toHaveTextContent(timeframe);
     expect(tape).toHaveTextContent("粗估");
     expect(tape).toHaveTextContent(`${windowSec / 60}min 累计`);
@@ -1339,7 +1339,26 @@ describe("ContractWhaleMonitor", () => {
     expect(dialog).toHaveTextContent("非统计校准、盈利概率或未来剩余波幅");
     expect(dialog).toHaveTextContent("原行为评级诊断");
     expect(dialog).not.toHaveTextContent("B/A 由行为证据决定");
-    if (grade === "S") expect(dialog).toHaveTextContent("4h 候选 / 外推");
+    if (grade === "S") {
+      expect(dialog).toHaveTextContent("4h 候选 / 外推");
+      expect(dialog).toHaveTextContent("量能评级");
+      expect(dialog).toHaveTextContent("S 候选");
+    }
+  });
+
+  it.each([
+    ["btc_behavior_not_confirmed", "行为未确认"],
+    ["sustained_candidate_display_only", "持续观察候选仅展示"],
+  ])("shows outbound gate reason %s beside high volume without delivery", async (reason, label) => {
+    const volume = volumeRatedSignal({ grade: "A" });
+    volume.discordSent = false;
+    volume.discordReason = reason;
+    volume.discordEligible = false;
+    volume.discordWouldSend = false;
+    const tape = await renderImpactAssessment(volume);
+    expect(tape).toHaveTextContent("量能评级 A");
+    expect(tape).toHaveTextContent(`未外发 · ${label}`);
+    expect(tape).not.toHaveTextContent("行为评级");
   });
 
   it.each(["unrated", "unknown", "malformed"])("keeps %s volume evidence visibly unrated without old behavior fallback", async (mode) => {
@@ -1643,7 +1662,7 @@ describe("ContractWhaleMonitor", () => {
     expect(dialog).not.toHaveTextContent("Stop Hunt");
     expect(dialog).toHaveTextContent("启发式权重");
     await user.click(within(dialog).getByRole("button", { name: "关闭主力合约信号详情" }));
-    await user.selectOptions(screen.getByLabelText("事件重要性"), "A");
+    await user.selectOptions(screen.getByLabelText("量能评级"), "A");
     await waitFor(() => expect(fetchContractEvents).toHaveBeenLastCalledWith(expect.objectContaining({ impact_level: "A" })));
   });
 
@@ -2698,7 +2717,7 @@ describe("ContractWhaleMonitor", () => {
     expect(screen.getByText(/当前列表为历史事件流，不是 latest 快照/)).toBeInTheDocument();
     expect(screen.getAllByRole("columnheader", { name: "展示量 BTC" }).length).toBeGreaterThan(1);
     expect(screen.getAllByText(/总流量 = 主动买量 \+ 主动卖量/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("事件重要性").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("量能评级").length).toBeGreaterThan(0);
     expect(screen.getByText("ACTIVE EVENTS (updated)")).toBeInTheDocument();
     expect(screen.getByText("CLOSED EVENTS (finalized)")).toBeInTheDocument();
     expect(screen.getAllByText(/已加载 \d+ 条/).length).toBeGreaterThan(0);
@@ -3073,7 +3092,7 @@ describe("ContractWhaleMonitor", () => {
     await screen.findByText("主力合约监控");
     expect(screen.getByRole("option", { name: "大于 500（正负）" })).toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("净方向"), "abs500");
-    const impactSelect = screen.getByLabelText("事件重要性");
+    const impactSelect = screen.getByLabelText("量能评级");
     expect(impactSelect).toHaveDisplayValue("全部");
     await user.selectOptions(impactSelect, "A");
     expect(impactSelect).toHaveDisplayValue("A");

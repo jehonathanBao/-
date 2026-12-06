@@ -131,8 +131,14 @@ export function volumeRatingTimeframe(value) {
   return value === "C" ? "1–5m" : value === "S" ? "4h 候选" : VOLUME_TIMEFRAMES[value] || "周期未匹配";
 }
 
+/** Event-tape badge letter text. S stays visibly "候选" (uncalibrated 4h). */
+export function volumeRatingGradeText(value) {
+  if (value === "S") return "量能评级 S 候选";
+  return grade(value) ? `量能评级 ${value}` : "量能未评级";
+}
+
 export function volumeRatingLabel(value) {
-  return grade(value) ? `量能评级 ${value} · ${volumeRatingTimeframe(value)} · 粗估` : "量能未评级 · 粗估";
+  return grade(value) ? `${volumeRatingGradeText(value)} · ${volumeRatingTimeframe(value)} · 粗估` : "量能未评级 · 粗估";
 }
 
 function normalizeCheck(value) {

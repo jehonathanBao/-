@@ -2,6 +2,19 @@
 
 This module is read-only. It consumes public market data, writes local aggregate/history data, and sends alerts only when enabled by configuration. It never places orders, cancels orders, transfers funds, or reads private exchange credentials.
 
+## Event Tape Rating Semantics
+
+BTC/ETH rows on the default event tape show a **volume timeframe** letter
+(`*_volume_timeframe_v1` / `volume_timeframe_grade_v1`): C≈1–5m, B≈15m, A≈1h,
+S=4h **candidate** (uncalibrated extrapolation). The badge is labelled
+`量能评级`; S is shown as `S 候选`.
+
+This tape letter is **not** event importance (`impact_grade_v3`) and **not**
+BTC behavior grade. Those remain read-only diagnostics in the detail rail and
+may gate outbound Discord delivery. C volume grades stay display-only for
+outbound; high volume without confirmed behavior can remain display-only.
+Numeric thresholds are unchanged by display wording.
+
 ## Event Tape Discord Subscription
 
 The operator-selected policy is configured with

@@ -182,7 +182,10 @@ ct_val_missing_penalty = 20
 
 [contract_whale_monitor.impact_grade_v3]
 enabled = true
-# Sole canonical event importance grade; forecasts are optional diagnostics.
+# BTC/ETH event-tape canonical letter = volume timeframe (*_volume_timeframe_v1).
+# impact_grade_v3 here is an event-importance diagnostic / residual notification gate,
+# not the event-tape letter. BTC behavior grade is likewise diagnostic / outbound-only.
+# Forecasts remain optional diagnostics. Do not treat tape C/B/A/S as importance or behavior.
 shadow_mode = false
 grade_version = "cwm_impact_v3_5"
 baseline_lookback_days = 90

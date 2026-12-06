@@ -1,13 +1,21 @@
 import axios from "axios";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchContractEvents, normalizeContractEvent, normalizeContractWhaleSignal } from "../api/contractWhale.js";
-import { normalizeSavedRatingEvidence } from "../api/contractWhaleRatingEvidence.js";
+import { normalizeSavedRatingEvidence, volumeRatingGradeText, volumeRatingLabel } from "../api/contractWhaleRatingEvidence.js";
 import { savedVolumeRating, volumeRatedSignal } from "./volumeRatingFixtures.js";
 
 vi.mock("axios", () => ({ default: { get: vi.fn() } }));
 
 describe("volume timeframe rating DTO", () => {
   beforeEach(() => { axios.get.mockReset(); vi.stubEnv("VITE_API_BASE_URL", ""); });
+
+  it("labels S as a volume candidate without changing non-S letters", () => {
+    expect(volumeRatingGradeText("S")).toBe("量能评级 S 候选");
+    expect(volumeRatingGradeText("A")).toBe("量能评级 A");
+    expect(volumeRatingLabel("S")).toContain("S 候选");
+    expect(volumeRatingLabel("S")).toContain("4h 候选");
+    expect(volumeRatingLabel("B")).toBe("量能评级 B · 15m · 粗估");
+  });
 
   it.each(["C", "B", "A", "S"])("projects the saved %s grade through the network without upgrading from totals", async (grade) => {
     const item = volumeRatedSignal({ grade });
