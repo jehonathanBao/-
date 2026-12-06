@@ -15,16 +15,18 @@ const FORBIDDEN_PATTERNS = [
   /api key/gi,
 ];
 
-export async function fetchScanLogs(limit = 100) {
+export async function fetchScanLogs(limit = 100, requestOptions = {}) {
   const baseURL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
   try {
-    const response = await axios.get(`${baseURL}/api/runtime/scan-log/recent`, {
-      params: { limit },
-    });
+    const options = { params: { limit } };
+    if (Number.isFinite(requestOptions.timeout) && requestOptions.timeout > 0) options.timeout = requestOptions.timeout;
+    if (requestOptions.signal) options.signal = requestOptions.signal;
+    const response = await axios.get(`${baseURL}/api/runtime/scan-log/recent`, options);
     const items = Array.isArray(response.data?.items) ? response.data.items : [];
-    return items.map(normalizeScanLogItem).filter(Boolean);
+    const normalized = items.map(normalizeScanLogItem).filter(Boolean);
+    return requestOptions.withStatus ? { items: normalized, error: null } : normalized;
   } catch {
-    return [];
+    return requestOptions.withStatus ? { items: [], error: "scan_logs_unavailable" } : [];
   }
 }
 

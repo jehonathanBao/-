@@ -327,6 +327,207 @@ pub fn candidates(
     vec![signal]
 }
 
+fn sampled_bucket_valid(row: &ContractFlowBucket) -> bool {
+    let volume = row.buy_volume_btc + row.sell_volume_btc;
+    let notional = row.buy_notional_usd + row.sell_notional_usd;
+    valid_flow(row)
+        && row.ts_bucket >= 0
+        && row.ts_bucket.rem_euclid(1_000) == 0
+        && row.product_id.as_deref().is_none_or(|id| id.eq_ignore_ascii_case("BTCUSDT"))
+        && volume.is_finite()
+        && volume > 0.0
+        && notional.is_finite()
+        && notional > 0.0
+        && row.max_single_trade_btc.is_finite()
+        && row.max_single_trade_btc >= 0.0
+        && row.max_single_trade_btc <= volume
+        && row.vwap.is_none_or(|price| {
+            // Aggregate VWAP describes the combined bucket, not each side's
+            // individual execution price. Allow a cent/one-ppm representation
+            // tolerance, without weakening any anomaly or quality threshold.
+            let implied = volume * price;
+            price.is_finite() && price > 0.0 && implied.is_finite()
+                && (implied - notional).abs() <= 0.01_f64.max(notional * 0.000_001)
+        })
+}
+
+fn normalized_sampled_bucket(row: &ContractFlowBucket) -> ContractFlowBucket {
+    let mut normalized = row.clone();
+    normalized.exchange = "binance".into();
+    normalized.symbol = "BTC".into();
+    normalized.product_id = row.product_id.as_ref().map(|_| "BTCUSDT".into());
+    normalized
+}
+
+/// Actual valid, nonconflicting primary activity seconds in the most recent
+/// closed minute. Older history and other venues cannot stand in for coverage.
+pub(crate) fn sampled_current_seconds(
+    buckets: &[ContractFlowBucket],
+    symbol: &str,
+    at: i64,
+    config: &ContractWhaleRuntimeConfig,
+) -> usize {
+    use super::types::{ContractWhaleMarketType, ContractWhaleSourceRole};
+    let end = closed_window_end(at);
+    if end <= 0 || !symbol.eq_ignore_ascii_case("BTC") || !config.symbol_enabled("BTC")
+        || !config.market_enabled("binance", ContractWhaleMarketType::Perp)
+        || config.exchanges.binance.perp.role != ContractWhaleSourceRole::Primary
+    { return 0; }
+    let mut seconds = BTreeMap::<i64, Option<ContractFlowBucket>>::new();
+    for row in buckets.iter().filter(|row| {
+        row.symbol.eq_ignore_ascii_case("BTC") && row.exchange.eq_ignore_ascii_case("binance")
+            && row.market_type == ContractWhaleMarketType::Perp
+            && row.source_role == ContractWhaleSourceRole::Primary
+            && row.ts_bucket >= end.saturating_sub(60_000) && row.ts_bucket < end
+    }) {
+        let valid = sampled_bucket_valid(row).then(|| normalized_sampled_bucket(row));
+        seconds.entry(row.ts_bucket).and_modify(|previous| {
+            if previous.as_ref().zip(valid.as_ref()).is_none_or(|(old,new)| {
+                serde_json::to_value(old).ok() != serde_json::to_value(new).ok()
+            }) { *previous = None; }
+        }).or_insert(valid);
+    }
+    seconds.values().filter(|row| row.is_some()).count()
+}
+
+/// Independent shadow carrier from the actual primary Binance BTC perpetual
+/// buckets. The caller owns persistence and actual observation time; the closed
+/// source time here never means the monitor knew this evidence at that time.
+/// This entry deliberately leaves the formal `candidates` path unchanged.
+pub fn sampled_sustained_candidates(
+    buckets: &[ContractFlowBucket],
+    symbol: &str,
+    at: i64,
+    booted: i64,
+    context: &ContractWhaleMarketContext,
+    config: &ContractWhaleRuntimeConfig,
+) -> Vec<ContractWhaleSignal> {
+    use super::types::{ContractWhaleMarketType, ContractWhaleSourceRole};
+
+    let end = closed_window_end(at);
+    if !symbol.eq_ignore_ascii_case("BTC")
+        || !config.symbol_enabled("BTC")
+        || end <= 0
+        || booted < 0
+        || booted > at
+        || !config.market_enabled("binance", ContractWhaleMarketType::Perp)
+        || config.exchanges.binance.perp.role != ContractWhaleSourceRole::Primary
+    {
+        return Vec::new();
+    }
+
+    // One authoritative source/market only. Normalize before comparing complete
+    // snapshots: case aliases are duplicates, conflicting evidence is unknown.
+    let mut unique = BTreeMap::<i64, ContractFlowBucket>::new();
+    for row in buckets.iter().filter(|row| {
+        row.symbol.eq_ignore_ascii_case("BTC")
+            && row.exchange.eq_ignore_ascii_case("binance")
+            && row.market_type == ContractWhaleMarketType::Perp
+            && row.source_role == ContractWhaleSourceRole::Primary
+            && row.ts_bucket >= end.saturating_sub(3 * 3_600_000)
+            && row.ts_bucket < end
+    }) {
+        if !sampled_bucket_valid(row) {
+            return Vec::new();
+        }
+        let normalized = normalized_sampled_bucket(row);
+        if let Some(previous) = unique.get(&row.ts_bucket) {
+            if serde_json::to_value(previous).ok() != serde_json::to_value(&normalized).ok() {
+                return Vec::new();
+            }
+        } else {
+            unique.insert(row.ts_bucket, normalized);
+        }
+    }
+    let history = unique.into_values().collect::<Vec<_>>();
+    let Some(evidence) = observations(&history, "BTC", end, config)
+        .into_iter()
+        .rev()
+        .find(|row| {
+            row.status == "candidate"
+                && end.saturating_sub(row.window_sec as i64 * 1_000) >= booted
+        })
+    else {
+        return Vec::new();
+    };
+    let start = end - evidence.window_sec as i64 * 1_000;
+    let selected = history
+        .iter()
+        .filter(|row| row.ts_bucket >= start)
+        .collect::<Vec<_>>();
+    let buy = selected.iter().map(|row| row.buy_notional_usd).sum::<f64>();
+    let sell = selected.iter().map(|row| row.sell_notional_usd).sum::<f64>();
+    let net = buy - sell;
+    let minimum = if evidence.admission_reason == "low_participation_persistent_excess" {
+        (evidence.baseline_participation_p95 + 0.02).max(0.03)
+    } else {
+        0.15
+    };
+    if !buy.is_finite()
+        || !sell.is_finite()
+        || !(buy + sell).is_finite()
+        || buy + sell <= 0.0
+        || (net > 0.0) != (evidence.attribution == "persistent_buy_pressure_unattributed")
+        || net.abs() / (buy + sell) < minimum
+    {
+        return Vec::new();
+    }
+    // Both endpoint prices belong to the same single venue and actual window.
+    // Missing endpoints remain unavailable; no flat price or interpolation.
+    let prices = selected
+        .iter()
+        .filter_map(|row| row.vwap.map(|price| (row.ts_bucket, price)))
+        .collect::<Vec<_>>();
+    let price_move = prices
+        .first()
+        .zip(prices.last())
+        .filter(|(a, b)| a.0 < b.0 && a.0 <= start + 5_000 && b.0 >= end - 5_000)
+        .map(|(a, b)| (b.1 / a.1 - 1.0) * 100.0)
+        .filter(|movement| movement.is_finite());
+    // Aggregation restricts event volume to `window_sec`; the full validated
+    // history supplies its independent trailing five-minute micro volatility.
+    let Some(mut stats) = rolling_window_stats_with_config(
+        &history,
+        "BTC",
+        evidence.window_sec,
+        end - 1,
+        RollingWindowStatsOptions {
+            price_move_pct: price_move,
+            dynamic_multiple: None,
+            dynamic_baseline_btc: None,
+            dynamic_threshold_level: "sampled_sustained_net_flow_candidate".into(),
+            data_quality: (evidence.coverage * 95.0) as u8,
+            config,
+        },
+    ) else {
+        return Vec::new();
+    };
+    if !stats.total_volume_btc.is_finite()
+        || !stats.net_volume_btc.is_finite()
+        || !stats.total_notional_usd.is_finite()
+    {
+        return Vec::new();
+    }
+    stats.market_context = context.clone();
+    stats.startup_age_ms = Some(end - booted);
+    let Some(mut signal) = super::detector::sustained_candidate_signal(&stats, config) else {
+        return Vec::new();
+    };
+    signal = super::event_lifecycle::apply_contract_whale_event_lifecycle(
+        vec![signal],
+        super::event_lifecycle::ContractWhaleLifecycleClock::Live { now_ms: at },
+    )
+    .pop()
+    .expect("one sampled candidate");
+    signal.id = format!("cwm-raw-sustained:BTC:{}:{end}", evidence.window_sec);
+    signal.event_lifecycle.event_id = signal.id.clone();
+    signal.sustained_flow = Some(evidence);
+    signal.discord_eligible = false;
+    signal.discord_would_send = false;
+    signal.discord_reason = "raw_sustained_shadow_only".into();
+    vec![signal]
+}
+
 /// Reapply after event-aligned enrichment so the final hypothesis owns the key.
 pub fn set_episode_identity(signal: &mut ContractWhaleSignal) {
     let Some(evidence) = signal.sustained_flow.as_ref() else {
@@ -378,16 +579,23 @@ impl SustainedProcessTracker {
         if !matches!(symbol.as_str(), "BTC" | "ETH") {
             return;
         }
-        if self
-            .active
-            .get(&symbol)
-            .is_some_and(|p| signal.ts <= p.last)
-        {
-            return;
-        }
         let behavior =
             super::behavior_assessment::build_detection_behavior(signal, None, signal.ts);
         let key = format!("{}:{:?}", evidence.attribution, behavior.hypothesis);
+        if let Some(process) = self.active.get(&symbol) {
+            if signal.ts <= process.last {
+                // Each producer pass reconstructs a fresh signal. Reattaching the
+                // same closed end is idempotent, rather than minting a fallback
+                // episode id or counting the same observation twice.
+                if signal.ts == process.last && process.key == key {
+                    let evidence = signal.sustained_flow.as_mut().expect("checked evidence");
+                    evidence.process_id = Some(process.id.clone());
+                    evidence.process_observations = process.observations;
+                    set_episode_identity(signal);
+                }
+                return;
+            }
+        }
         let compatible = self.active.get(&symbol).is_some_and(|p| {
             p.key == key && signal.ts - p.last <= 180_000 && signal.ts - p.first < 14_400_000
         });
@@ -416,6 +624,64 @@ impl SustainedProcessTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fresh_signal_same_closed_end_reuses_process_identity_without_extra_observation() {
+        let make = || {
+            candidates(
+                &rows(),
+                "BTC",
+                10_800_000,
+                0,
+                &Default::default(),
+                &Default::default(),
+            )
+            .pop()
+            .unwrap()
+        };
+        let mut tracker = SustainedProcessTracker::default();
+        let mut first = make();
+        tracker.attach(&mut first);
+        let mut same_end = make();
+        assert!(same_end
+            .sustained_flow
+            .as_ref()
+            .unwrap()
+            .process_id
+            .is_none());
+        tracker.attach(&mut same_end);
+        assert_eq!(same_end.id, first.id);
+        assert_eq!(
+            same_end.event_lifecycle.event_id,
+            first.event_lifecycle.event_id
+        );
+        assert_eq!(
+            same_end
+                .sustained_flow
+                .as_ref()
+                .unwrap()
+                .process_observations,
+            1
+        );
+        assert_eq!(same_end.total_volume_btc, first.total_volume_btc);
+
+        // A late earlier snapshot must not borrow the current process identity.
+        let mut older = make();
+        older.ts -= 60_000;
+        tracker.attach(&mut older);
+        assert!(older.sustained_flow.as_ref().unwrap().process_id.is_none());
+        // Nor may a contradictory same-time hypothesis reuse this identity.
+        let mut opposed = make();
+        opposed.sustained_flow.as_mut().unwrap().attribution =
+            "persistent_sell_pressure_unattributed".into();
+        tracker.attach(&mut opposed);
+        assert!(opposed
+            .sustained_flow
+            .as_ref()
+            .unwrap()
+            .process_id
+            .is_none());
+    }
 
     #[test]
     fn main_force_process_continuity_is_bounded_and_never_sums_overlapping_volume() {

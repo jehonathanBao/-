@@ -588,12 +588,14 @@ mod tests {
             .iter()
             .any(|e| e.code == "sell_flow_absorbed"));
         value.passive_execution = Some(super::super::passive_execution::PassiveExecutionEvidence {
+            discovery: None,
             version: "binance_passive_v1".into(),
             status: "supported".into(),
             side: "buy".into(),
             window_sec: value.window_sec,
             assessed_at_ms: value.ts,
             coverage: 1.0,
+            coverage_semantics: "activity_slot_coverage_not_feed_completeness".into(),
             independent_bins: 3,
             matched_notional_usd: 2_000_000.0,
             replenished_notional_usd: 1_000_000.0,

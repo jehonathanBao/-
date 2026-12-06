@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
+import useRuntimeBoundary, { RuntimeBoundaryContext } from "./hooks/useRuntimeBoundary.js";
 
 const Dashboard = lazy(() => import("./pages/Dashboard.jsx"));
 const BinanceOrderflowRoute = lazy(() => import("./pages/BinanceOrderflowRoute.jsx"));
@@ -8,7 +9,9 @@ const InstrumentPreview = import.meta.env.DEV ? lazy(() => import("./pages/Instr
 const MAINSTREAM_ASSETS = new Set(["btc", "eth"]);
 
 export default function App() {
+  const runtimeBoundary = useRuntimeBoundary();
   return (
+    <RuntimeBoundaryContext.Provider value={runtimeBoundary}>
     <Suspense fallback={<RouteLoading />}>
       <Routes>
       {InstrumentPreview ? <Route path="/design-preview" element={<InstrumentPreview />} /> : null}
@@ -32,6 +35,7 @@ export default function App() {
       <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Suspense>
+    </RuntimeBoundaryContext.Provider>
   );
 }
 

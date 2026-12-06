@@ -221,6 +221,17 @@ impl FinalEvent {
                 signal.impact_grade_version.as_deref().unwrap_or(crate::contract_whale_monitor::impact_grade::CONTRACT_EVENT_IMPACT_GRADE_VERSION),
                 signal.impact_reason_codes.first().map(String::as_str).unwrap_or("v3_assessment_unavailable"),
             );
+            // A real assessment can be UNRATED while still carrying useful
+            // missing-evidence reasons and the money policy it evaluated.
+            // Preserve that evidence without restoring a rejected grade.
+            if signal.impact_level.as_deref() == Some("UNRATED")
+                && signal.impact_grade_state.as_deref() == Some("evidence_insufficient")
+                && signal.impact_grade_version.is_some()
+                && signal.impact_evidence.is_some()
+            {
+                canonical_signal.impact_evidence = signal.impact_evidence.clone();
+                canonical_signal.impact_reason_codes = signal.impact_reason_codes.clone();
+            }
         }
         let signal = &canonical_signal;
         let mut source_signal_ids = vec![signal.id.clone()];
@@ -281,7 +292,8 @@ impl FinalEvent {
             impact_grade_version: signal.impact_grade_version.clone(),
             impact_reason_codes: signal.impact_reason_codes.clone(),
             assessment_status: assessment_status_from_signal(signal),
-            impact_evidence: None,
+            impact_evidence: signal.impact_evidence.as_ref()
+                .and_then(|evidence| serde_json::to_value(evidence).ok()),
             behavior_assessment: None,
             multi_horizon_impact: signal.multi_horizon_impact.clone(),
             relative_rank: None,
@@ -448,6 +460,7 @@ fn unique_source_exchanges(signal: &ContractWhaleSignal) -> Vec<String> {
 fn merged_windows_from_signal_ids(signal_ids: &[String], fallback_window_sec: u64) -> Vec<u64> {
     let windows: BTreeSet<u64> = signal_ids
         .iter()
+        .filter(|signal_id| !signal_id.starts_with("cwm-process:"))
         .filter_map(|signal_id| signal_id.split(':').nth(2))
         .filter_map(|window| window.parse::<u64>().ok())
         .chain(std::iter::once(fallback_window_sec))
@@ -658,7 +671,21 @@ mod tests {
             let mut value = canonical_assessment();
             value.event_id = signal.event_lifecycle.event_id.clone();
             value.episode_id = value.event_id.clone();
+            value.evidence.baseline_context = Some(ImpactBaselineContext {
+                window_sec: signal.window_sec,
+                threshold_profile: signal.threshold_profile.clone(),
+                required_samples: 10_000,
+                lookback_from_ms: signal.ts - 14 * 86_400_000,
+                lookback_to_ms: signal.ts - 1,
+                policy_version: IMPACT_BASELINE_POLICY_VERSION.into(),
+            });
             assert_eq!(value.grade, ContractEventImpactGrade::A);
+            // Projection fixture: a stored BTC behavior A must remain independent
+            // of forecasts. Rule-derived A is covered by behavior-grade tests.
+            value=crate::contract_whale_monitor::behavior_grade::assess_btc_behavior_grade(&value,&signal,&[],signal.ts+1);
+            value.grade=ContractEventImpactGrade::A;value.state=ImpactGradeState::Confirmed;
+            value.status=AssessmentStatus::Graded;
+            value.reason_codes=vec!["btc_behavior_confirmed_independent_execution".into()];
             repo.upsert_assessment(&value, signal.ts).unwrap();
             let mut forecast = build_forecast(&signal, &[], &[], signal.ts);
             forecast.impact_grade = "C".into();
@@ -825,6 +852,7 @@ mod tests {
             impact_grade_state: None,
             impact_grade_version: None,
             impact_reason_codes: Vec::new(),
+            impact_evidence: None,
             multi_horizon_impact: None,
             multi_exchange_confirmed: true,
             liquidation_suspected: true,
@@ -959,6 +987,8 @@ mod tests {
                 interpretation: "市场主要由主动资金流驱动。".to_string(),
             },
             event_lifecycle: ContractWhaleEventLifecycle {
+                flow_start_time: 0,
+                unique_turnover_notional_usd: None,
                 event_id: "cwm-event:BTC:downside_absorption:1700000000000".to_string(),
                 start_time: 1_700_000_000_000,
                 last_update_time: 1_700_000_015_000,

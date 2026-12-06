@@ -30,7 +30,7 @@ use crate::{
         },
         tof_metrics::{
             enhance_signal_summary, enhance_signal_with_observed, ObservedTofSnapshot,
-            TofSummaryInput,
+            ObservedTofSourceTimes, TofSummaryInput,
         },
     },
     storage::contract_whale_repo::{ContractWhaleRepo, ContractWhaleSignalQuery},
@@ -381,18 +381,17 @@ pub(crate) fn observed_tof_snapshot_for_state(
     let liquidity = sweep_result.and_then(|result| result.liquidity.as_ref());
     let has_l2 = window.data_quality.has_books || sweep.quality.has_books;
 
-    let mut source_times = vec![flow.updated_at];
-    if vpin_matches {
-        source_times.push(vpin.updated_at);
-    }
-    if sweep_matches {
-        source_times.push(sweep.updated_at);
-    }
-    let observed_at_ms = source_times
-        .into_iter()
-        .filter(|value| *value > 0)
-        .min()
-        .unwrap_or(flow.updated_at);
+    let flow_trade_at_ms = window
+        .venue_breakdown
+        .values()
+        .filter_map(|venue| venue.last_trade_ts)
+        .max();
+    // Unlike current_snapshot(now), this stored snapshot retains the book event's
+    // source timestamp. Reading the current price must not renew old book evidence.
+    let book_at_ms = state
+        .price_snapshot_at_or_before_for_symbol(i64::MAX, requested_symbol)
+        .map(|snapshot| snapshot.ts);
+    let observed_at_ms = window.now_ts;
     let vpin_window_volume = if vpin_matches {
         vpin.recent_buckets
             .iter()
@@ -407,6 +406,20 @@ pub(crate) fn observed_tof_snapshot_for_state(
     Some(ObservedTofSnapshot {
         symbol: requested_symbol.trim().to_ascii_uppercase(),
         observed_at_ms,
+        source_times: ObservedTofSourceTimes {
+            flow_trade_at_ms,
+            book_at_ms,
+            liquidity_computed_at_ms: sweep_result.map(|_| sweep.updated_at),
+            vpin_completed_at_ms: vpin_matches
+                .then_some(vpin.source_times.latest_completed_bucket_end_ms)
+                .flatten(),
+            vpin_last_trade_at_ms: vpin_matches
+                .then_some(vpin.source_times.last_trade_at_ms)
+                .flatten(),
+            vpin_window_started_at_ms: vpin_matches
+                .then_some(vpin.source_times.lookback_started_at_ms)
+                .flatten(),
+        },
         buy_volume: window.aggressive_buy_btc,
         sell_volume: window.aggressive_sell_btc,
         trade_count: window.trade_count,
@@ -1021,6 +1034,18 @@ fn decorate_item_with_tof_observation(
         object.insert("alertEligible".to_string(), serde_json::json!(false));
     }
     let alert_decision = evaluate_discord_alert_gate(&alert_request, DiscordAlertMode::Auto);
+    object.insert(
+        "effectiveAlertGate".to_string(),
+        serde_json::json!({
+            "family": alert_request.alert_family,
+            "score": alert_decision.score,
+            "minScore": alert_decision.min_score,
+            "minConfidence": alert_decision.min_confidence,
+            "minDataQuality": alert_decision.min_data_quality,
+            "eligible": alert_decision.allowed,
+            "reason": alert_decision.reason,
+        }),
+    );
     let stored_alert = signal_id.as_deref().and_then(discord_alert_status_for_key);
     let alert_status = stored_alert
         .as_ref()
@@ -1091,11 +1116,107 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
+    fn btc_desk_effective_inbox_gate_is_dynamic_metadata_and_never_a_send_action() {
+        let _guard = crate::test_support::env_lock().lock().unwrap();
+        let keys = ["SHORT_TOXIC_ALERT_MIN_SCORE", "SHORT_TOXIC_ALERT_MIN_CONFIDENCE", "SHORT_TOXIC_ALERT_MIN_DATA_QUALITY"];
+        let previous = keys.map(|key| std::env::var(key).ok());
+        for (key, setting) in keys.iter().zip(["87", "76.0", "84.0"]) { std::env::set_var(key, setting); }
+        let mut config = AppConfig::from_env_with_config_file("config/default").unwrap();
+        config.sqlite_enabled = false;
+        config.contract_whale_monitor.enabled = false;
+        config.spot_whale_monitor.enabled = false;
+        let state = AppState::new(config);
+        let now = crate::normalizers::trade::now_ms();
+        let recent = summary_only_recent_at(now);
+        let mut item = serde_json::to_value(&recent.items[0]).unwrap();
+        decorate_item_with_tof_observation(&mut item, &state, None, Some(&observed_tof(now)));
+        for (key, old) in keys.iter().zip(previous) { if let Some(old) = old { std::env::set_var(key, old); } else { std::env::remove_var(key); } }
+        assert_eq!(item["effectiveAlertGate"]["family"], "short_toxic_order");
+        assert_eq!(item["effectiveAlertGate"]["minScore"], 87);
+        assert_eq!(item["effectiveAlertGate"]["minConfidence"], 76.0);
+        assert_eq!(item["effectiveAlertGate"]["minDataQuality"], 84.0);
+        assert!(item["effectiveAlertGate"]["score"].is_number());
+        assert_eq!(item["effectiveAlertGate"]["eligible"], item["discordAlert"]["autoEligible"]);
+        assert_eq!(item["effectiveAlertGate"]["reason"], item["alertReason"]);
+        assert_eq!(item["discordAlert"]["autoSent"], false);
+        assert!(item["discordAlert"]["sentAt"].is_null());
+        assert!(!state.runtime_started());
+    }
+
+    #[test]
     fn cwm_symbol_uses_canonical_base_for_common_aliases() {
         for alias in ["BTC-PERP", "btcusdt", "BTC/USDT", "BTC-USDT-SWAP"] {
             assert_eq!(cwm_symbol_from_requested_symbol(alias), "BTC");
         }
         assert_eq!(cwm_symbol_from_requested_symbol("ETHPERP"), "ETH");
+    }
+
+    #[test]
+    fn tof_state_binding_retains_completed_bucket_and_book_event_clocks() {
+        use crate::types::market::{AggressorSide, NormalizedBook, NormalizedTrade, Venue};
+        let mut config = AppConfig::from_env_with_config_file("config/default").unwrap();
+        config.sqlite_enabled = false;
+        config.replay_enabled = false;
+        config.contract_whale_monitor.enabled = false;
+        config.spot_whale_monitor.enabled = false;
+        config.vpin_bucket_size_btc = 100.0;
+        config.vpin_min_buckets = 1;
+        let state = AppState::new(config);
+        let now = crate::normalizers::trade::now_ms();
+        let trade = |ts, size| NormalizedTrade {
+            venue: Venue::Binance,
+            symbol: "BTC-PERP".into(),
+            ts,
+            price: 80_000.0,
+            size_btc: size,
+            size_usd: size * 80_000.0,
+            aggressor_side: AggressorSide::Buy,
+            trade_id: None,
+        };
+        let vpin = state.vpin_service_for_tests();
+        vpin.shared_engine_for_tests()
+            .write()
+            .on_trade(&trade(now - 300_000, 100.0));
+        // An incomplete new bucket only advances lastTradeAt, never VPIN's end.
+        vpin.shared_engine_for_tests()
+            .write()
+            .on_trade(&trade(now - 100, 1.0));
+        let flow = state.flow_service_for_tests();
+        flow.add_trade_for_tests(trade(now - 100, 1.0));
+        flow.add_book_for_tests(NormalizedBook {
+            venue: Venue::Binance,
+            symbol: "BTC-PERP".into(),
+            ts: now - 200,
+            best_bid: 79_999.0,
+            best_ask: 80_001.0,
+            bids: vec![],
+            asks: vec![],
+            mid: 80_000.0,
+            spread_bps: 0.25,
+            bid_depth_btc_10bps: 10.0,
+            ask_depth_btc_10bps: 10.0,
+            bid_depth_usd_10bps: 800_000.0,
+            ask_depth_usd_10bps: 800_000.0,
+            imbalance_10bps: 0.0,
+        });
+        flow.recompute_for_tests(now);
+        state.sweep_service_for_tests().compute_once_for_tests(now);
+        let snapshot = super::observed_tof_snapshot_for_state(&state, "BTC-PERP").unwrap();
+        assert_eq!(
+            snapshot.source_times.vpin_completed_at_ms,
+            Some(now - 300_000)
+        );
+        assert_eq!(snapshot.source_times.vpin_last_trade_at_ms, Some(now - 100));
+        assert_eq!(snapshot.source_times.flow_trade_at_ms, Some(now - 100));
+        assert_eq!(snapshot.source_times.book_at_ms, Some(now - 200));
+        let metrics = crate::runtime::tof_metrics::build_tof_metrics_from_observed(
+            &snapshot, "BTC-PERP", now, now, 0,
+        );
+        assert!(!metrics.metric_lineage["vpin"].alert_eligible);
+        assert_eq!(
+            metrics.metric_lineage["tradeImbalance"].observed_at_ms,
+            Some(now - 100)
+        );
     }
 
     #[test]
@@ -1285,6 +1406,14 @@ mod tests {
         ObservedTofSnapshot {
             symbol: "BTC-PERP".to_string(),
             observed_at_ms,
+            source_times: crate::runtime::tof_metrics::ObservedTofSourceTimes {
+                flow_trade_at_ms: Some(observed_at_ms),
+                book_at_ms: Some(observed_at_ms),
+                liquidity_computed_at_ms: Some(observed_at_ms),
+                vpin_completed_at_ms: Some(observed_at_ms),
+                vpin_last_trade_at_ms: Some(observed_at_ms),
+                vpin_window_started_at_ms: Some(observed_at_ms - 1_000),
+            },
             buy_volume: 300.0,
             sell_volume: 100.0,
             trade_count: 40,
@@ -1354,6 +1483,7 @@ mod tests {
             impact_grade_state: None,
             impact_grade_version: None,
             impact_reason_codes: Vec::new(),
+            impact_evidence: None,
             multi_horizon_impact: None,
             multi_exchange_confirmed: true,
             liquidation_suspected: false,

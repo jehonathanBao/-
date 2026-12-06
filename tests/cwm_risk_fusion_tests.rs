@@ -1274,6 +1274,7 @@ fn sample_cwm_signal() -> ContractWhaleSignal {
         impact_grade_state: None,
         impact_grade_version: None,
         impact_reason_codes: Vec::new(),
+        impact_evidence: None,
         multi_horizon_impact: None,
         multi_exchange_confirmed: true,
         liquidation_suspected: false,

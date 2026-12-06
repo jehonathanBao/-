@@ -228,6 +228,33 @@ fn oi_and_funding_normalizers_map_binance_and_okx_context() {
 }
 
 #[test]
+fn aggregate_flow_preserves_group_order_and_trade_totals() {
+    let now = 1_700_000_015_000;
+    let trades = vec![
+        normalize_binance_agg_trade(now - 1_000, 70_000.0, 2_600.0, false).unwrap(),
+        normalize_bitfinex_trade(now - 1_000, 70_010.0, 430.0).unwrap(),
+        normalize_binance_agg_trade(now - 2_000, 69_990.0, 1_200.0, true).unwrap(),
+        normalize_binance_agg_trade(now - 1_000, 70_020.0, 500.0, true).unwrap(),
+    ];
+    let buckets = aggregate_1s_buckets(&trades);
+    assert_eq!(buckets.len(), 3);
+    assert_eq!(buckets[0].ts_bucket, now - 2_000);
+    assert_eq!(buckets[0].exchange, "binance");
+    assert_eq!(buckets[1].ts_bucket, now - 1_000);
+    assert_eq!(buckets[1].exchange, "binance");
+    assert_eq!(buckets[2].ts_bucket, now - 1_000);
+    assert_eq!(buckets[2].exchange, "bitfinex");
+    assert_eq!(buckets[1].trade_count, 2);
+    assert_eq!(buckets[1].buy_volume_btc, trades[0].qty_btc);
+    assert_eq!(buckets[1].sell_volume_btc, trades[3].qty_btc);
+    assert_eq!(buckets[1].buy_notional_usd, trades[0].notional_usd);
+    assert_eq!(buckets[1].sell_notional_usd, trades[3].notional_usd);
+    assert_eq!(buckets[1].vwap, Some((trades[0].notional_usd + trades[3].notional_usd) /
+                                    (trades[0].qty_btc + trades[3].qty_btc)));
+    assert!(aggregate_1s_buckets(&[]).is_empty());
+}
+
+#[test]
 fn aggregator_builds_directional_multi_exchange_window_stats() {
     let now = 1_700_000_015_000;
     let trades = vec![

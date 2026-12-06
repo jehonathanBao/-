@@ -878,6 +878,23 @@ fn intelligence_response_includes_signal_compression_trade_ideas_and_risk_contex
     assert!(response.signal_compression.quality_score <= 100);
     assert!(response.trade_ideas.len() <= 3);
     assert!(response.risk_context.no_trade_zones.len() <= 3);
+    assert!(!response.liquidity_behaviors.is_empty());
+    assert!(response.liquidity_behaviors.iter().all(|behavior| {
+        behavior.low_price.is_finite()
+            && behavior.high_price.is_finite()
+            && behavior.range_label.contains("估算参考风险带")
+            && behavior.range_label.contains("需确认")
+    }));
+    assert!(response.opportunity_map.iter().all(|zone| {
+        zone.low_price.is_finite()
+            && zone.high_price.is_finite()
+            && zone.range_label.contains("估算参考风险带")
+            && zone.range_label.contains("需确认")
+    }));
+    assert!(response.trade_ideas.iter().all(|idea| {
+        idea.pressure_zone.label.contains("估算参考风险带")
+            && idea.risk_boundary.reason.contains("需确认")
+    }));
 }
 
 #[test]

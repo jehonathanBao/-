@@ -9,6 +9,12 @@ vi.mock("axios", () => ({
 }));
 
 describe("liquidation cascade api availability", () => {
+  it("keeps unavailable depth distinct from zero and preserves the proxy basis", async () => {
+    axios.get.mockResolvedValueOnce({ data: { symbol: "BTCUSDT", cascadePressureScore: 0.31, status: "CALM", direction: "NEUTRAL", components: { liquidityGap: null }, featureBasis: { volumeSpike: "unavailable", liquidityGap: "unavailable", depthWithdrawal: "observed_withdrawal" }, forecastSupported: false, estimatedMove: null, timeWindow: null } });
+    const result = await fetchLiquidationCascade("BTCUSDT");
+    expect(result.data).toMatchObject({ forecastSupported: false, estimatedMove: null, timeWindow: null, featureBasis: { volumeSpike: "unavailable", liquidityGap: "unavailable", depthWithdrawal: "observed_withdrawal" } });
+    expect(result.data.components.liquidityGap).toBeNull();
+  });
   beforeEach(() => {
     axios.get.mockReset();
   });

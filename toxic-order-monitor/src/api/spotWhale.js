@@ -46,11 +46,15 @@ export async function fetchSpotWhaleSummary(symbol = "BTC") {
   }
 }
 
-export async function fetchSpotWhaleLatest(limit = 50, symbol = "BTC") {
+export async function fetchSpotWhaleLatest(limit = 50, symbol = "BTC", requestOptions = {}) {
   const baseURL = apiBaseUrl();
   try {
     const query = buildSpotWhaleQuery({ limit, symbol });
-    const response = await axios.get(`${baseURL}/api/spot-whale/latest?${query}`);
+    const options = {};
+    if (Number.isFinite(requestOptions.timeout) && requestOptions.timeout > 0) options.timeout = requestOptions.timeout;
+    if (requestOptions.signal) options.signal = requestOptions.signal;
+    const url = `${baseURL}/api/spot-whale/latest?${query}`;
+    const response = Object.keys(options).length ? await axios.get(url, options) : await axios.get(url);
     const items = Array.isArray(response.data?.items) ? response.data.items : [];
     const normalizedItems = items
       .filter((item) => signalMatchesRequestedSymbol(item, symbol))

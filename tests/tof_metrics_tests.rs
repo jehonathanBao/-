@@ -2,7 +2,8 @@ use btc_toxic_flow_monitor_rs::runtime::{
     metric_provenance::MetricProvenance,
     tof_metrics::{
         build_tof_metrics_from_observed, depth_withdrawal, enhance_signal_summary, spread_bps,
-        trade_imbalance, vpin_proxy, ObservedTofSnapshot, TofDirection, TofSummaryInput,
+        trade_imbalance, vpin_proxy, ObservedTofSnapshot, ObservedTofSourceTimes, TofDirection,
+        TofSummaryInput,
     },
 };
 use std::collections::BTreeMap;
@@ -157,10 +158,131 @@ fn future_candidate_cannot_bind_current_tof_observation() {
     assert_eq!(metrics.final_risk_score, 83);
 }
 
+#[test]
+fn invalid_raw_tof_inputs_never_gain_metric_authority_from_clamping() {
+    let mut snapshot = observed_snapshot_at(10_000);
+    snapshot.vpin = Some(1.2);
+    let metrics = build_tof_metrics_from_observed(&snapshot, "BTC-PERP", 10_000, 10_000, 83);
+    assert!(!metrics.metric_lineage["vpin"].alert_eligible);
+    assert!(!metrics.lineage.alert_eligible);
+
+    let mut snapshot = observed_snapshot_at(10_000);
+    snapshot.ask_depth_withdrawal = Some(120.0);
+    let metrics = build_tof_metrics_from_observed(&snapshot, "BTC-PERP", 10_000, 10_000, 83);
+    assert!(!metrics.metric_lineage["depth"].alert_eligible);
+
+    let mut snapshot = observed_snapshot_at(10_000);
+    snapshot.spread_bps = Some(-1.0);
+    let metrics = build_tof_metrics_from_observed(&snapshot, "BTC-PERP", 10_000, 10_000, 83);
+    assert!(!metrics.metric_lineage["spread"].alert_eligible);
+}
+
+#[test]
+fn stale_completed_vpin_cannot_borrow_a_fresh_snapshot_or_partial_trade_clock() {
+    let now = 1_000_000;
+    let mut snapshot = observed_snapshot_at(now);
+    snapshot.source_times.vpin_completed_at_ms = Some(now - 120_001);
+    snapshot.source_times.vpin_window_started_at_ms = Some(now - 600_000);
+    snapshot.source_times.vpin_last_trade_at_ms = Some(now);
+    let metrics = build_tof_metrics_from_observed(&snapshot, "BTC-PERP", now, now, 83);
+
+    assert!(!metrics.metric_lineage["vpin"].alert_eligible);
+    assert!(!metrics.lineage.alert_eligible);
+    assert!(metrics.metric_lineage["depth"].alert_eligible);
+    assert_eq!(metrics.final_risk_score, 83);
+    let json = serde_json::to_value(metrics).unwrap();
+    assert!(json["vpinProxy"].is_null());
+    assert!(json["tofScore"].is_null());
+}
+
+#[test]
+fn missing_future_and_misaligned_vpin_source_times_fail_closed() {
+    let now = 1_000_000;
+    for (completed, last_trade) in [
+        (None, Some(now)),
+        (Some(0), Some(now)),
+        (Some(now), None),
+        (Some(now + 5_001), Some(now + 5_001)),
+        (Some(now), Some(now - 1)),
+        (Some(now), Some(now + 5_001)),
+    ] {
+        let mut snapshot = observed_snapshot_at(now);
+        snapshot.source_times.vpin_completed_at_ms = completed;
+        snapshot.source_times.vpin_last_trade_at_ms = last_trade;
+        let metrics = build_tof_metrics_from_observed(&snapshot, "BTC-PERP", now, now, 83);
+        assert!(
+            !metrics.metric_lineage["vpin"].alert_eligible,
+            "completed={completed:?}, last_trade={last_trade:?}"
+        );
+    }
+
+    // Both endpoints individually fit the source age/future allowance, but the
+    // 125-second split must not combine as contemporaneous evidence.
+    let mut snapshot = observed_snapshot_at(now);
+    snapshot.source_times.flow_trade_at_ms = Some(now - 120_000);
+    snapshot.source_times.vpin_completed_at_ms = Some(now + 5_000);
+    snapshot.source_times.vpin_last_trade_at_ms = Some(now + 5_000);
+    let metrics = build_tof_metrics_from_observed(&snapshot, "BTC-PERP", now, now, 83);
+    assert!(!metrics.metric_lineage["vpin"].alert_eligible);
+}
+
+#[test]
+fn fresh_completed_volume_clock_history_may_span_longer_than_flow_window() {
+    let now = 1_000_000;
+    let mut snapshot = observed_snapshot_at(now);
+    snapshot.source_times.vpin_completed_at_ms = Some(now - 5_000);
+    snapshot.source_times.vpin_window_started_at_ms = Some(now - 600_000);
+    let metrics = build_tof_metrics_from_observed(&snapshot, "BTC-PERP", now, now, 83);
+    assert!(metrics.lineage.alert_eligible);
+    assert_eq!(
+        metrics.metric_lineage["vpin"].observed_at_ms,
+        Some(now - 5_000)
+    );
+    assert_eq!(
+        metrics.metric_lineage["tradeImbalance"].observed_at_ms,
+        Some(now)
+    );
+}
+
+#[test]
+fn stale_book_or_sweep_cannot_borrow_a_fresh_vpin_source_clock() {
+    let now = 1_000_000;
+    let mut snapshot = observed_snapshot_at(now);
+    snapshot.source_times.book_at_ms = Some(now - 120_001);
+    let metrics = build_tof_metrics_from_observed(&snapshot, "BTC-PERP", now, now, 83);
+    assert!(!metrics.metric_lineage["depth"].alert_eligible);
+    assert!(!metrics.metric_lineage["spread"].alert_eligible);
+    assert_eq!(
+        metrics.metrics_direction,
+        TofDirection::Bullish,
+        "only the fresh trade flow may contribute direction"
+    );
+
+    snapshot.source_times.book_at_ms = Some(now);
+    snapshot.source_times.liquidity_computed_at_ms = Some(now - 120_001);
+    let metrics = build_tof_metrics_from_observed(&snapshot, "BTC-PERP", now, now, 83);
+    assert!(!metrics.metric_lineage["depth"].alert_eligible);
+    assert!(!metrics.metric_lineage["sweep"].alert_eligible);
+    assert!(metrics.metric_lineage["spread"].alert_eligible);
+
+    snapshot.source_times = ObservedTofSourceTimes::default();
+    let metrics = build_tof_metrics_from_observed(&snapshot, "BTC-PERP", now, now, 83);
+    assert!(!metrics.lineage.alert_eligible);
+    assert_eq!(metrics.metrics_direction, TofDirection::Neutral);
+}
+
 fn observed_snapshot_at(observed_at_ms: i64) -> ObservedTofSnapshot {
     ObservedTofSnapshot {
         symbol: "BTC-PERP".to_string(),
         observed_at_ms,
+        source_times: ObservedTofSourceTimes {
+            flow_trade_at_ms: Some(observed_at_ms),
+            book_at_ms: Some(observed_at_ms),
+            liquidity_computed_at_ms: Some(observed_at_ms),
+            vpin_completed_at_ms: Some(observed_at_ms),
+            vpin_last_trade_at_ms: Some(observed_at_ms),
+            vpin_window_started_at_ms: Some(observed_at_ms.saturating_sub(1_000).max(1)),
+        },
         buy_volume: 300.0,
         sell_volume: 100.0,
         trade_count: 40,

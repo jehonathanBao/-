@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Context;
 use rusqlite::{params, params_from_iter, OptionalExtension};
@@ -41,7 +41,8 @@ pub struct ContractWhaleSignalQuery {
     pub min_abs_net_volume_btc: Option<f64>,
     pub impact_level: Option<String>,
     /// When present, `impact_level` is resolved from the persisted event-grade
-    /// table for this version. Missing assessments fail closed to grade C.
+    /// table and bounded alias map for this version, matching the display resolver.
+    /// Missing or unavailable assessments are UNRATED, never silently grade C.
     /// When absent, the legacy payload field remains available only for
     /// compatibility callers that have not opted into the canonical system.
     pub impact_grade_version: Option<String>,
@@ -100,6 +101,141 @@ fn contract_whale_signal_query_path(
     } else {
         ContractWhaleSignalQueryPath::General
     }
+}
+
+
+const LEGACY_LATEST_SYMBOL_SQL: &str = r#"
+                    SELECT payload_json, discord_eligible, discord_sent, discord_sent_at,
+                           active_sources_json, threshold_profile
+                    FROM contract_whale_signals_history AS h
+                    WHERE market_type = 'perp'
+                      AND symbol = ?1
+                    ORDER BY ts DESC, signal_id DESC
+                    LIMIT ?2 OFFSET ?3
+                    "#;
+
+const LIMITED_LATEST_SYMBOL_SQL: &str = r#"SELECT payload_json, discord_eligible, discord_sent, discord_sent_at, active_sources_json, threshold_profile
+FROM (
+    SELECT * FROM (
+        SELECT payload_json, discord_eligible, discord_sent, discord_sent_at, active_sources_json, threshold_profile, ts, signal_id
+        FROM contract_whale_signals
+        WHERE market_type = 'perp' AND symbol = ?1
+        ORDER BY ts DESC, signal_id DESC LIMIT ?4
+    )
+    UNION ALL
+    SELECT * FROM (
+        SELECT payload_json, discord_eligible, discord_sent, discord_sent_at, active_sources_json, threshold_profile, ts, signal_id
+        FROM contract_whale_signal_archive
+        WHERE market_type = 'perp' AND symbol = ?1
+        ORDER BY ts DESC, signal_id DESC LIMIT ?4
+    )
+    UNION ALL
+    SELECT * FROM (
+        SELECT payload_json, discord_eligible, discord_sent, discord_sent_at, active_sources_json, threshold_profile, ts, signal_id
+        FROM contract_whale_signal_permanent
+        WHERE market_type = 'perp' AND symbol = ?1
+        ORDER BY ts DESC, signal_id DESC LIMIT ?4
+    )
+) AS heads
+ORDER BY ts DESC, signal_id DESC LIMIT ?2 OFFSET ?3"#;
+
+fn latest_symbol_sql(limit: usize, offset: usize) -> (&'static str, Option<i64>) {
+    // Every global top K row must be among the top K rows of its own fully
+    // filtered tier. Merge those heads with UNION ALL, then page globally.
+    // Preserve the old SQLite signed-cast/unlimited semantics on overflow.
+    let (Ok(limit), Ok(offset)) = (i64::try_from(limit), i64::try_from(offset)) else {
+        return (LEGACY_LATEST_SYMBOL_SQL, None);
+    };
+    match limit.checked_add(offset) {
+        Some(take) => (LIMITED_LATEST_SYMBOL_SQL, Some(take)),
+        None => (LEGACY_LATEST_SYMBOL_SQL, None),
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct GeneralSignalPredicates {
+    symbol: bool,
+    severity: bool,
+    signal_type: bool,
+    direction: bool,
+    from_ts: bool,
+    to_ts: bool,
+    discord_sent: bool,
+    window_sec: bool,
+    exchange_like: bool,
+    min_abs_net_volume_btc: bool,
+    min_notional_usd: bool,
+    impact_level: bool,
+    threshold_profile: bool,
+    cursor_ts: bool,
+}
+
+#[cfg(test)]
+const LEGACY_GENERAL_SIGNAL_SQL: &str = r#"
+                SELECT payload_json, discord_eligible, discord_sent, discord_sent_at,
+                       active_sources_json, threshold_profile
+                FROM contract_whale_signals_history AS h
+                WHERE market_type = 'perp'
+                  AND (?1 IS NULL OR symbol = ?1)
+                  AND (?2 IS NULL OR severity = ?2)
+                  AND (?3 IS NULL OR signal_type = ?3)
+                  AND (?4 IS NULL OR direction = ?4)
+                  AND (?5 IS NULL OR ts >= ?5)
+                  AND (?6 IS NULL OR ts <= ?6)
+                  AND (?7 IS NULL OR discord_sent = ?7)
+                  AND (?8 IS NULL OR window_sec = ?8)
+                  AND (?9 IS NULL OR exchanges_json LIKE ?9)
+                  AND (?10 IS NULL OR ABS(net_volume_btc) >= ?10)
+                  AND (?11 IS NULL OR total_notional_usd >= ?11)
+                  AND (?12 IS NULL OR UPPER(COALESCE(
+                        json_extract(payload_json, '$.impactLevel'),
+                        json_extract(payload_json, '$.impact_level'), '')) = ?12)
+                  AND (
+                        ?14 IS NULL
+                        OR threshold_profile = ?14
+                        OR (?14 = 'default' AND COALESCE(threshold_profile, '') = '')
+                  )
+                  AND (
+                        ?15 IS NULL
+                        OR h.ts < ?15
+                        OR (h.ts = ?15 AND h.signal_id < ?16)
+                  )
+                ORDER BY ts DESC, signal_id DESC
+                LIMIT ?17 OFFSET ?18
+                "#;
+
+fn general_signal_sql(filters: GeneralSignalPredicates) -> String {
+    // Keep values bound and parameter numbers stable. Optional OR predicates
+    // prevent SQLite from pushing symbol/time constraints through the history
+    // UNION ALL view, causing a full scan of all three retention tables.
+    let mut sql = String::from(
+        "SELECT payload_json, discord_eligible, discord_sent, discord_sent_at, \
+         active_sources_json, threshold_profile \
+         FROM contract_whale_signals_history AS h WHERE market_type = 'perp'",
+    );
+    for (present, predicate) in [
+        (filters.symbol, "symbol = ?1"),
+        (filters.severity, "severity = ?2"),
+        (filters.signal_type, "signal_type = ?3"),
+        (filters.direction, "direction = ?4"),
+        (filters.from_ts, "ts >= ?5"),
+        (filters.to_ts, "ts <= ?6"),
+        (filters.discord_sent, "discord_sent = ?7"),
+        (filters.window_sec, "window_sec = ?8"),
+        (filters.exchange_like, "exchanges_json LIKE ?9"),
+        (filters.min_abs_net_volume_btc, "ABS(net_volume_btc) >= ?10"),
+        (filters.min_notional_usd, "total_notional_usd >= ?11"),
+        (filters.impact_level, "UPPER(COALESCE(json_extract(payload_json, '$.impactLevel'), json_extract(payload_json, '$.impact_level'), '')) = ?12"),
+        (filters.threshold_profile, "(threshold_profile = ?14 OR (?14 = 'default' AND COALESCE(threshold_profile, '') = ''))"),
+        (filters.cursor_ts, "(h.ts < ?15 OR (h.ts = ?15 AND h.signal_id < ?16))"),
+    ] {
+        if present {
+            sql.push_str(" AND ");
+            sql.push_str(predicate);
+        }
+    }
+    sql.push_str(" ORDER BY ts DESC, signal_id DESC LIMIT ?17 OFFSET ?18");
+    sql
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -303,6 +439,13 @@ pub trait ContractWhaleRepo {
         signals: &[ContractWhaleSignal],
         now_ms: i64,
     ) -> anyhow::Result<usize>;
+    /// Inputs are visible, future-only API projections. Raw source rows must
+    /// already exist; aliases preserve delivery identity across projection changes.
+    fn enqueue_contract_whale_event_tape(
+        &self,
+        projected: &[ContractWhaleSignal],
+        now_ms: i64,
+    ) -> anyhow::Result<usize>;
     fn claim_contract_whale_discord_outbox(
         &self,
         limit: usize,
@@ -437,7 +580,7 @@ impl ContractWhaleRepo for SqliteStore {
         if buckets.is_empty() {
             return Ok(0);
         }
-        self.with_write_connection(|conn| {
+        self.with_write_connection_tagged(super::sqlite::WriterRole::ContractFlow,|conn| {
             let tx = conn.unchecked_transaction()?;
             let mut written = 0;
             {
@@ -1208,25 +1351,28 @@ impl ContractWhaleRepo for SqliteStore {
         let query_path = contract_whale_signal_query_path(query);
         if query_path == ContractWhaleSignalQueryPath::LatestBySymbol {
             return self.with_connection(|conn| {
-                let mut stmt = conn.prepare(
-                    r#"
-                    SELECT payload_json, discord_eligible, discord_sent, discord_sent_at,
-                           active_sources_json, threshold_profile
-                    FROM contract_whale_signals_history AS h
-                    WHERE market_type = 'perp'
-                      AND symbol = ?1
-                    ORDER BY ts DESC, signal_id DESC
-                    LIMIT ?2 OFFSET ?3
-                    "#,
-                )?;
-                let rows = stmt.query_map(
-                    params![
-                        query.symbol.as_deref(),
-                        query.limit as i64,
-                        query.offset as i64
-                    ],
-                    decode_signal_row,
-                )?;
+                let (sql, tier_limit) = latest_symbol_sql(query.limit, query.offset);
+                let mut stmt = conn.prepare(sql)?;
+                let rows = if let Some(tier_limit) = tier_limit {
+                    stmt.query_map(
+                        params![
+                            query.symbol.as_deref(),
+                            query.limit as i64,
+                            query.offset as i64,
+                            tier_limit
+                        ],
+                        decode_signal_row,
+                    )?
+                } else {
+                    stmt.query_map(
+                        params![
+                            query.symbol.as_deref(),
+                            query.limit as i64,
+                            query.offset as i64
+                        ],
+                        decode_signal_row,
+                    )?
+                };
                 let mut signals = Vec::new();
                 for row in rows {
                     signals.push(row?);
@@ -1311,12 +1457,20 @@ impl ContractWhaleRepo for SqliteStore {
             .exchange
             .as_deref()
             .map(|exchange| format!("%\"exchange\":\"{}\"%", exchange.to_ascii_lowercase()));
-        self.with_connection(|conn| {
-            let mut stmt = conn.prepare(
+        self.with_connection(|connection| {
+            // Both reads must observe one snapshot: a concurrently frozen first
+            // decision cannot change legacy/new identity between validation and filtering.
+            let transaction = if impact_level.is_some()
+                && impact_grade_version.is_some_and(crate::contract_whale_monitor::volume_grade::is_volume_grade_version)
+            { Some(connection.unchecked_transaction()?) } else { None };
+            let conn: &rusqlite::Connection = transaction.as_deref().unwrap_or(connection);
+            // Canonical alias expansion is needed only for an explicit V3 grade
+            // filter. Keep generic reads on the small query: even an empty CTE
+            // graph is expensive to prepare on the production SQLite runtime.
+            let sql: std::borrow::Cow<'_, str> = if impact_level.is_some() && impact_grade_version.is_some() {
                 r#"
-                SELECT payload_json, discord_eligible, discord_sent, discord_sent_at,
-                       active_sources_json, threshold_profile
-                FROM contract_whale_signals_history AS h
+                WITH seeds AS MATERIALIZED (
+                    SELECT h.* FROM contract_whale_signals_history h
                 WHERE market_type = 'perp'
                   AND (?1 IS NULL OR symbol = ?1)
                   AND (?2 IS NULL OR severity = ?2)
@@ -1330,45 +1484,6 @@ impl ContractWhaleRepo for SqliteStore {
                   AND (?10 IS NULL OR ABS(net_volume_btc) >= ?10)
                   AND (?11 IS NULL OR total_notional_usd >= ?11)
                   AND (
-                        ?12 IS NULL
-                        OR (
-                          ?13 IS NOT NULL
-                          AND UPPER(COALESCE((
-                              SELECT g.grade
-                                FROM contract_event_impact_grades g
-                               WHERE g.grade_version = ?13
-                                 AND (
-                                       g.event_id = COALESCE(
-                                           NULLIF(json_extract(h.payload_json, '$.eventLifecycle.eventId'), ''),
-                                           h.signal_id
-                                       )
-                                       OR EXISTS (
-                                           SELECT 1
-                                             FROM json_each(COALESCE(
-                                               json_extract(h.payload_json, '$.mergedFrom'), '[]'
-                                             )) merged
-                                             JOIN contract_whale_signals_history source
-                                               ON source.signal_id = merged.value
-                                            WHERE g.event_id = COALESCE(
-                                                NULLIF(json_extract(source.payload_json, '$.eventLifecycle.eventId'), ''),
-                                                source.signal_id
-                                            )
-                                       )
-                                 )
-                               ORDER BY g.assessed_at_ms DESC
-                               LIMIT 1
-                              ), 'C')) = ?12
-                        )
-                        OR (
-                          ?13 IS NULL
-                          AND UPPER(COALESCE(
-                                json_extract(payload_json, '$.impactLevel'),
-                                json_extract(payload_json, '$.impact_level'),
-                                ''
-                              )) = ?12
-                        )
-                  )
-                  AND (
                         ?14 IS NULL
                         OR threshold_profile = ?14
                         OR (?14 = 'default' AND COALESCE(threshold_profile, '') = '')
@@ -1378,12 +1493,204 @@ impl ContractWhaleRepo for SqliteStore {
                         OR h.ts < ?15
                         OR (h.ts = ?15 AND h.signal_id < ?16)
                   )
-                ORDER BY ts DESC, signal_id DESC
+
+                ), profile_snapshots AS MATERIALIZED (
+                    SELECT h.signal_id,
+                           (COALESCE(json_array_length(json_extract(h.payload_json, '$.activeSources'), '$.contract'), 0) + COALESCE(json_array_length(json_extract(h.payload_json, '$.activeSources'), '$.spot'), 0) + COALESCE(json_array_length(json_extract(h.payload_json, '$.activeSources'), '$.configuredContractSources'), 0) + COALESCE(json_array_length(json_extract(h.payload_json, '$.activeSources'), '$.eligibleContractSources'), 0) + COALESCE(json_array_length(json_extract(h.payload_json, '$.activeSources'), '$.activeContractSources'), 0)) > 0 AS payload_snapshot,
+                           (COALESCE(json_array_length(NULLIF(TRIM(h.active_sources_json), ''), '$.contract'), 0) + COALESCE(json_array_length(NULLIF(TRIM(h.active_sources_json), ''), '$.spot'), 0) + COALESCE(json_array_length(NULLIF(TRIM(h.active_sources_json), ''), '$.configuredContractSources'), 0) + COALESCE(json_array_length(NULLIF(TRIM(h.active_sources_json), ''), '$.eligibleContractSources'), 0) + COALESCE(json_array_length(NULLIF(TRIM(h.active_sources_json), ''), '$.activeContractSources'), 0)) > 0 AS column_snapshot
+                    FROM seeds h WHERE ?12 IS NOT NULL AND ?13 IS NOT NULL
+                ), contexts AS MATERIALIZED (
+                    -- Match repair_signal_profile_snapshot before selecting a grade.
+                    SELECT h.signal_id, h.symbol, h.window_sec, h.ts AS source_ts,
+                           CASE WHEN substr(?13, -length('_volume_timeframe_v1')) = '_volume_timeframe_v1'
+                                THEN CASE WHEN EXISTS (SELECT 1 FROM contract_event_impact_grades current_grade
+                                         WHERE current_grade.event_id=h.signal_id AND current_grade.grade_version=?13)
+                                     THEN ?13
+                                     ELSE substr(?13,1,length(?13)-length('_volume_timeframe_v1'))
+                                          || CASE WHEN h.symbol='BTC' THEN '_btc_behavior_v1' ELSE '' END END
+                                WHEN ?1 IS NULL AND h.symbol = 'BTC'
+                                AND substr(?13, -16) != '_btc_behavior_v1'
+                                THEN ?13 || '_btc_behavior_v1' ELSE ?13 END AS effective_grade_version,
+                           CASE WHEN NOT p.payload_snapshot AND NOT p.column_snapshot THEN 'unknown'
+                                WHEN p.payload_snapshot THEN COALESCE(
+                                    NULLIF(TRIM(COALESCE(json_extract(h.payload_json, '$.thresholdProfile'), 'three_exchange')), ''),
+                                    NULLIF(TRIM(h.threshold_profile), ''), 'unknown')
+                                ELSE COALESCE(NULLIF(TRIM(h.threshold_profile), ''),
+                                    NULLIF(TRIM(COALESCE(json_extract(NULLIF(TRIM(h.active_sources_json), ''), '$.thresholdProfile'), 'three_exchange')), ''),
+                                    'unknown') END AS effective_profile
+                    FROM seeds h JOIN profile_snapshots p ON p.signal_id = h.signal_id
+                ), input_ids(source_id, id) AS MATERIALIZED (
+                    SELECT h.signal_id, TRIM(h.signal_id) FROM seeds h JOIN contexts c USING(signal_id)
+                    UNION SELECT h.signal_id, NULLIF(TRIM(json_extract(h.payload_json, '$.eventLifecycle.eventId')), '') FROM seeds h JOIN contexts c USING(signal_id)
+                    UNION SELECT h.signal_id, NULLIF(TRIM(j.value), '') FROM seeds h JOIN contexts c USING(signal_id), json_each(COALESCE(json_extract(h.payload_json, '$.mergedFrom'), '[]')) j
+                ), first_map AS MATERIALIZED (
+                    SELECT i.source_id, a.episode_id, a.alias_id
+                    FROM input_ids i JOIN contract_event_impact_aliases a ON a.alias_id = i.id AND a.grade_version = (SELECT effective_grade_version FROM contexts WHERE signal_id=i.source_id)
+                    UNION
+                    SELECT i.source_id, a.episode_id, a.alias_id
+                    FROM input_ids i JOIN contract_event_impact_aliases a ON a.episode_id = i.id AND a.grade_version = (SELECT effective_grade_version FROM contexts WHERE signal_id=i.source_id)
+                    UNION
+                    SELECT i.source_id, a.episode_id, a.alias_id
+                    FROM input_ids i JOIN contract_event_impact_aliases a ON a.projection_event_id = i.id AND a.grade_version = (SELECT effective_grade_version FROM contexts WHERE signal_id=i.source_id)
+                    UNION
+                    SELECT i.source_id, a.episode_id, a.alias_id
+                    FROM input_ids i JOIN contract_event_impact_aliases a ON a.source_event_id = i.id AND a.grade_version = (SELECT effective_grade_version FROM contexts WHERE signal_id=i.source_id)
+                ), initial_ids(source_id, id) AS MATERIALIZED (
+                    SELECT source_id, id FROM input_ids
+                    UNION SELECT source_id, episode_id FROM first_map
+                    UNION SELECT source_id, alias_id FROM first_map
+                ), source_ids(source_id, id) AS MATERIALIZED (
+                    SELECT i.source_id, COALESCE(NULLIF(json_extract(h.payload_json, '$.eventLifecycle.eventId'), ''), h.signal_id)
+                    FROM initial_ids i JOIN contract_whale_signals_history h ON h.signal_id = i.id
+                ), expanded_ids(source_id, id) AS MATERIALIZED (
+                    SELECT source_id, id FROM initial_ids UNION SELECT source_id, id FROM source_ids
+                ), second_map AS MATERIALIZED (
+                    SELECT i.source_id, a.episode_id, a.alias_id
+                    FROM expanded_ids i JOIN contract_event_impact_aliases a ON a.alias_id = i.id AND a.grade_version = (SELECT effective_grade_version FROM contexts WHERE signal_id=i.source_id)
+                    UNION
+                    SELECT i.source_id, a.episode_id, a.alias_id
+                    FROM expanded_ids i JOIN contract_event_impact_aliases a ON a.episode_id = i.id AND a.grade_version = (SELECT effective_grade_version FROM contexts WHERE signal_id=i.source_id)
+                    UNION
+                    SELECT i.source_id, a.episode_id, a.alias_id
+                    FROM expanded_ids i JOIN contract_event_impact_aliases a ON a.projection_event_id = i.id AND a.grade_version = (SELECT effective_grade_version FROM contexts WHERE signal_id=i.source_id)
+                    UNION
+                    SELECT i.source_id, a.episode_id, a.alias_id
+                    FROM expanded_ids i JOIN contract_event_impact_aliases a ON a.source_event_id = i.id AND a.grade_version = (SELECT effective_grade_version FROM contexts WHERE signal_id=i.source_id)
+                ), candidate_ids(source_id, id) AS MATERIALIZED (
+                    SELECT source_id, id FROM expanded_ids
+                    UNION SELECT source_id, episode_id FROM second_map
+                    UNION SELECT source_id, alias_id FROM second_map
+                ), candidate_grades AS MATERIALIZED (
+                    SELECT i.source_id, g.* FROM candidate_ids i
+                    JOIN contract_event_impact_grades g ON g.event_id = i.id AND g.grade_version = (SELECT effective_grade_version FROM contexts WHERE signal_id=i.source_id)
+                    UNION
+                    SELECT i.source_id, g.* FROM candidate_ids i
+                    JOIN contract_event_impact_grades g ON g.episode_id = i.id AND g.grade_version = (SELECT effective_grade_version FROM contexts WHERE signal_id=i.source_id)
+                ), ranked_grades AS MATERIALIZED (
+                    SELECT g.source_id, g.grade, g.state, g.reason_codes_json,
+                           ROW_NUMBER() OVER (PARTITION BY g.source_id ORDER BY
+                               CASE WHEN g.event_id = TRIM(g.source_id) THEN 2
+                                    WHEN EXISTS (SELECT 1 FROM contract_event_impact_aliases a
+                                        WHERE a.alias_id = TRIM(g.source_id) AND a.grade_version = c.effective_grade_version
+                                          AND a.episode_id = g.episode_id) THEN 1 ELSE 0 END DESC,
+                               g.assessed_at_ms DESC,
+                               CASE g.grade WHEN 'S' THEN 3 WHEN 'A' THEN 2 WHEN 'B' THEN 1 ELSE 0 END DESC,
+                               CASE g.state WHEN 'confirmed' THEN 2 WHEN 'provisional' THEN 1 ELSE 0 END DESC
+                           ) AS ordinal
+                    FROM candidate_grades g JOIN contexts c ON c.signal_id = g.source_id
+                    WHERE g.symbol = c.symbol AND (
+                        (substr(c.effective_grade_version, -16) = '_btc_behavior_v1' AND g.symbol = 'BTC'
+                            AND g.event_id = g.source_id
+                            AND json_extract(g.evidence_json, '$.behaviorRating.policyVersion') = 'btc_behavior_grade_v1'
+                            AND json_extract(g.evidence_json, '$.behaviorRating.sourceEventId') = g.source_id)
+                        OR (substr(c.effective_grade_version,-length('_volume_timeframe_v1'))='_volume_timeframe_v1'
+                            AND g.event_id=g.source_id
+                            AND g.source_id IN (SELECT value FROM json_each(?19)))
+                        OR (substr(c.effective_grade_version, -16) != '_btc_behavior_v1'
+                            AND substr(c.effective_grade_version,-length('_volume_timeframe_v1'))!='_volume_timeframe_v1' AND (
+                        (json_extract(g.evidence_json, '$.baselineContext') IS NULL AND c.effective_grade_version != 'cwm_impact_v3_5')
+                        OR (json_extract(g.evidence_json, '$.baselineContext.windowSec') = c.window_sec
+                            AND COALESCE(NULLIF(TRIM(json_extract(g.evidence_json, '$.baselineContext.thresholdProfile')), ''), 'default')
+                                = COALESCE(NULLIF(TRIM(c.effective_profile), ''), 'default'))
+                        ))
+                    )
+                ), resolved_grades AS MATERIALIZED (
+                    SELECT source_id, CASE WHEN state = 'provisional' OR (state = 'confirmed' AND NOT EXISTS (
+                        SELECT 1 FROM json_each(reason_codes_json)
+                        WHERE value IN ('v3_assessment_failed', 'evidence_missing', 'historical_baseline_unavailable', 'baseline_warming_up')
+                    )) THEN grade ELSE 'UNRATED' END AS grade
+                    FROM ranked_grades WHERE ordinal = 1
+                )
+                SELECT h.payload_json, h.discord_eligible, h.discord_sent, h.discord_sent_at,
+                       h.active_sources_json, h.threshold_profile
+                FROM seeds h LEFT JOIN resolved_grades g ON g.source_id = h.signal_id
+                WHERE ?12 IS NULL
+                   OR (?13 IS NOT NULL AND UPPER(COALESCE(g.grade, 'UNRATED')) = ?12)
+                   OR (?13 IS NULL AND UPPER(COALESCE(
+                       json_extract(h.payload_json, '$.impactLevel'),
+                       json_extract(h.payload_json, '$.impact_level'), '')) = ?12)
+                ORDER BY h.ts DESC, h.signal_id DESC
                 LIMIT ?17 OFFSET ?18
-                "#,
-            )?;
-            let rows = stmt.query_map(
-                params![
+                "#.into()
+            } else {
+                general_signal_sql(GeneralSignalPredicates {
+                    symbol: query.symbol.is_some(),
+                    severity: severity.is_some(),
+                    signal_type: signal_type.is_some(),
+                    direction: direction.is_some(),
+                    from_ts: query.from_ts.is_some(),
+                    to_ts: query.to_ts.is_some(),
+                    discord_sent: discord_sent.is_some(),
+                    window_sec: window_sec.is_some(),
+                    exchange_like: exchange_like.is_some(),
+                    min_abs_net_volume_btc: min_abs_net_volume_btc.is_some(),
+                    min_notional_usd: min_notional_usd.is_some(),
+                    impact_level: impact_level.is_some(),
+                    threshold_profile: threshold_profile.is_some(),
+                    cursor_ts: query.cursor_ts.is_some(),
+                })
+                .into()
+            };
+            // Validate complete new-policy evidence with the same Rust predicate as
+            // display projection, before SQL grade filtering and pagination. Keep
+            // the legacy alias resolver unchanged and never write on read handles.
+            let valid_volume_ids = if impact_level.is_some()
+                && impact_grade_version.is_some_and(crate::contract_whale_monitor::volume_grade::is_volume_grade_version)
+            {
+                let seed_sql = sql.split_once(", profile_snapshots AS MATERIALIZED")
+                    .context("missing grade-filter seed boundary")?.0;
+                let validation_sql = format!("{seed_sql} SELECT substr(h.payload_json,1,262145), h.discord_eligible, h.discord_sent, h.discord_sent_at, substr(h.active_sources_json,1,262145), h.threshold_profile, g.event_id, g.episode_id, g.symbol, g.grade_version, g.grade, g.state, substr(g.reason_codes_json,1,65537), substr(g.evidence_json,1,262145), g.assessed_at_ms FROM seeds h JOIN contract_event_impact_grades g ON g.event_id=h.signal_id AND g.grade_version=?13 LIMIT 10001");
+                let mut validation = conn.prepare(&validation_sql)?;
+                let mut rows = validation.query(params![
+                    query.symbol.as_deref(), severity.as_deref(), signal_type.as_deref(),
+                    direction.as_deref(), query.from_ts, query.to_ts, discord_sent,
+                    window_sec, exchange_like.as_deref(), min_abs_net_volume_btc,
+                    min_notional_usd, impact_level.as_deref(), impact_grade_version,
+                    threshold_profile, query.cursor_ts, cursor_signal_id.as_deref(),
+                ])?;
+                let mut valid = Vec::new();
+                let mut count = 0usize;
+                let mut valid_id_bytes = 0usize;
+                while let Some(row) = rows.next()? {
+                    count += 1;
+                    anyhow::ensure!(count <= 10_000,
+                        "volume grade filter validation budget exceeded; narrow the time range");
+                    let source_json: String = row.get(0)?;
+                    let evidence_json: String = row.get(13)?;
+                    // Refuse oversized proofs explicitly rather than silently
+                    // misclassifying a valid decision or allocating without bound.
+                    anyhow::ensure!(source_json.len() <= 262_144 && evidence_json.len() <= 262_144,
+                        "volume grade filter proof exceeds validation size budget");
+                    let source = decode_signal_row(row)?;
+                    let assessment = (|| -> anyhow::Result<crate::contract_whale_monitor::impact_grade::ContractEventImpactAssessment> {
+                        let state: String = row.get(11)?;
+                        let reasons: Vec<String> = serde_json::from_str(&row.get::<_, String>(12)?)?;
+                        let status = crate::contract_whale_monitor::impact_grade::AssessmentStatus::from_parts(&state, &reasons);
+                        Ok(serde_json::from_value(serde_json::json!({
+                            "status": status,
+                            "eventId": row.get::<_, String>(6)?,
+                            "episodeId": row.get::<_, String>(7)?,
+                            "symbol": row.get::<_, String>(8)?,
+                            "gradeVersion": row.get::<_, String>(9)?,
+                            "grade": row.get::<_, String>(10)?,
+                            "state": state,
+                            "reasonCodes": reasons,
+                            "evidence": serde_json::from_str::<serde_json::Value>(&evidence_json)?,
+                            "assessedAtMs": row.get::<_, i64>(14)?,
+                        }))?)
+                    })();
+                    if assessment.as_ref().is_ok_and(|value|
+                        crate::contract_whale_monitor::volume_grade::matches_source(value, &source, false)) {
+                        valid_id_bytes += source.id.len();
+                        anyhow::ensure!(valid_id_bytes <= 1_048_576,
+                            "volume grade filter id budget exceeded; narrow the time range");
+                        valid.push(source.id);
+                    }
+                }
+                serde_json::to_string(&valid)?
+            } else { "[]".to_string() };
+            let mut stmt = conn.prepare(&sql)?;
+            let mut bindings = params![
                     query.symbol.as_deref(),
                     severity.as_deref(),
                     signal_type.as_deref(),
@@ -1402,9 +1709,15 @@ impl ContractWhaleRepo for SqliteStore {
                     cursor_signal_id.as_deref(),
                     query.limit as i64,
                     query.offset as i64,
-                ],
-                decode_signal_row,
-            )?;
+                ].iter().map(|value| match value.to_sql()? {
+                    rusqlite::types::ToSqlOutput::Borrowed(value) => Ok(value.into()),
+                    rusqlite::types::ToSqlOutput::Owned(value) => Ok(value),
+                    _ => Err(rusqlite::Error::InvalidQuery),
+                }).collect::<rusqlite::Result<Vec<rusqlite::types::Value>>>()?;
+            if impact_level.is_some() && impact_grade_version.is_some() {
+                bindings.push(valid_volume_ids.into());
+            }
+            let rows = stmt.query_map(params_from_iter(bindings), decode_signal_row)?;
             let mut signals = Vec::new();
             for row in rows {
                 signals.push(row?);
@@ -1420,34 +1733,116 @@ impl ContractWhaleRepo for SqliteStore {
         sent_at_ms: Option<i64>,
     ) -> anyhow::Result<usize> {
         self.with_write_connection(|conn| {
-            let payload = conn
-                .query_row(
-                    "SELECT payload_json FROM contract_whale_signals WHERE signal_id = ?1",
-                    params![signal_id],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?;
-            let updated_payload = payload
-                .map(|json| {
-                    let mut signal: ContractWhaleSignal = serde_json::from_str(&json)?;
-                    signal.discord_sent = sent;
-                    signal.discord_sent_at = sent_at_ms;
-                    serde_json::to_string(&signal)
-                })
-                .transpose()?;
-            let changed = conn
-                .execute(
-                    r#"
-                    UPDATE contract_whale_signals
-                    SET discord_sent = ?2,
-                        discord_sent_at = ?3,
-                        payload_json = COALESCE(?4, payload_json)
-                    WHERE signal_id = ?1
-                    "#,
-                    params![signal_id, bool_to_int(sent), sent_at_ms, updated_payload,],
-                )
-                .context("failed to update contract whale discord status")?;
+            let tx = conn.unchecked_transaction()?;
+            let mut ids = BTreeSet::from([signal_id.to_string()]);
+            // Only a real successful delivery may mark sibling source rows sent.
+            if sent {
+                let mut stmt = tx.prepare(
+                    "SELECT source_signal_id FROM contract_whale_event_tape_aliases
+                     WHERE delivery_signal_id = ?1 OR delivery_signal_id = (
+                       SELECT delivery_signal_id FROM contract_whale_event_tape_aliases
+                       WHERE source_signal_id = ?1
+                     )",
+                )?;
+                let rows = stmt.query_map([signal_id], |row| row.get::<_, String>(0))?;
+                for row in rows {
+                    ids.insert(row?);
+                }
+            }
+            let mut changed = 0;
+            for id in ids {
+                changed += update_contract_whale_delivery_row(&tx, &id, sent, sent_at_ms, false)?;
+            }
+            tx.commit()?;
             Ok(changed)
+        })
+    }
+
+    fn enqueue_contract_whale_event_tape(
+        &self,
+        projected: &[ContractWhaleSignal],
+        now_ms: i64,
+    ) -> anyhow::Result<usize> {
+        if projected.is_empty() {
+            return Ok(0);
+        }
+        self.with_write_connection(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let mut inserted = 0;
+            for signal in projected {
+                anyhow::ensure!(!signal.id.trim().is_empty(), "event tape source id is empty");
+                let phase = crate::contract_whale_monitor::behavior_process::behavior_phase_metadata(signal);
+                if signal.final_result.starts_with("[行为过程]") && phase.is_none() { continue; }
+                let process_id = if phase.is_none() { crate::contract_whale_monitor::event_lifecycle::validated_process_id(signal) } else { None };
+                let process_alias = process_id.map(|id| format!("event-tape-process:{id}:{:?}", signal.direction));
+                let aliases = std::iter::once(signal.id.as_str())
+                    .chain(signal.merged_from.iter().map(String::as_str))
+                    .chain(process_alias.as_deref())
+                    .chain(phase.as_ref().map(|phase| phase.alias.as_str()))
+                    .filter(|id| !id.trim().is_empty())
+                    .collect::<BTreeSet<_>>();
+                let mut delivery_id = None;
+                if phase.is_some() { delivery_id = existing_event_tape_process_delivery(&tx, signal, false)?; }
+                // The UNIQUE signal_id index bounds this to one detector process
+                // (at most four hours of minute snapshots), including pre-upgrade
+                // outbox rows that have no stable alias yet. Prefer a confirmed
+                // receipt without changing any old row or replaying history.
+                if process_id.is_some() { delivery_id = existing_event_tape_process_delivery(&tx, signal, false)?; }
+                for alias in &aliases {
+                    if delivery_id.is_some() { break; }
+                    if phase.is_some() { break; }
+                    delivery_id = tx.query_row(
+                        "SELECT delivery_signal_id FROM contract_whale_event_tape_aliases
+                         WHERE source_signal_id = ?1",
+                        [alias], |row| row.get::<_, String>(0),
+                    ).optional()?;
+                }
+                let new_delivery = delivery_id.is_none();
+                let delivery_id = delivery_id.unwrap_or_else(|| signal.id.clone());
+                // A new phase needs a real, unused source id. Never manufacture
+                // an id or overwrite another phase to bypass the UNIQUE key.
+                if phase.is_some() && new_delivery && tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM contract_whale_discord_outbox WHERE signal_id=?1)",
+                    [&delivery_id], |row| row.get::<_, bool>(0),
+                )? { continue; }
+                // Existing aliases retain their original outbox delivery, even if
+                // the API now chooses another source snapshot as representative.
+                let mut outbound = signal.clone();
+                outbound.discord_eligible = true;
+                outbound.discord_would_send = true;
+                outbound.discord_reason = "event_tape_visible".to_string();
+                if new_delivery {
+                    inserted += tx.execute(
+                        "INSERT INTO contract_whale_discord_outbox
+                         (signal_id, symbol, payload_json, status, attempts, next_attempt_at, created_at)
+                         VALUES (?1, ?2, ?3, 'pending', 0, ?4, ?4)
+                         ON CONFLICT(signal_id) DO NOTHING",
+                        params![delivery_id, signal.symbol, serde_json::to_string(&outbound)?, now_ms],
+                    )?;
+                }
+                let receipt = tx.query_row(
+                    "SELECT sent_at FROM contract_whale_discord_outbox
+                     WHERE signal_id = ?1 AND status = 'sent'",
+                    [&delivery_id], |row| row.get::<_, Option<i64>>(0),
+                ).optional()?;
+                for alias in aliases {
+                    tx.execute(
+                        "INSERT INTO contract_whale_event_tape_aliases
+                         (source_signal_id, delivery_signal_id) VALUES (?1, ?2)
+                         ON CONFLICT(source_signal_id) DO NOTHING",
+                        params![alias, delivery_id],
+                    )?;
+                    if phase.is_some() {
+                        let owner = tx.query_row("SELECT delivery_signal_id FROM contract_whale_event_tape_aliases WHERE source_signal_id=?1", [alias], |row| row.get::<_, String>(0))?;
+                        if owner != delivery_id { continue; }
+                    }
+                    update_contract_whale_delivery_row(
+                        &tx, alias, receipt.is_some(), receipt.flatten(), true,
+                    )?;
+                }
+            }
+            tx.commit()?;
+            Ok(inserted)
         })
     }
 
@@ -2269,7 +2664,7 @@ impl ContractWhaleRepo for SqliteStore {
             crate::contract_whale_monitor::config::contract_whale_runtime_config()
                 .impact_grade_v3
                 .grade_version;
-        self.with_write_connection(|conn| {
+        self.with_write_connection_tagged(super::sqlite::WriterRole::Retention,|conn| {
             let mut result = ContractWhaleRetentionPruneResult {
                 flow_cutoff_ts,
                 oi_raw_cutoff_ts,
@@ -2289,8 +2684,8 @@ impl ContractWhaleRepo for SqliteStore {
                        WHERE s.ts < ?1
                          AND EXISTS (
                            SELECT 1 FROM contract_event_impact_grades g
-                            WHERE g.event_id = COALESCE(NULLIF(json_extract(s.payload_json, '$.eventLifecycle.eventId'), ''), s.signal_id)
-                              AND g.grade_version IN (?2, 'cwm_impact_v3_3')
+                            WHERE g.event_id IN (s.signal_id, COALESCE(NULLIF(json_extract(s.payload_json, '$.eventLifecycle.eventId'), ''), s.signal_id))
+                              AND g.grade_version IN (?2, ?2 || '_btc_behavior_v1', ?2 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
                               AND g.state = 'confirmed' AND g.grade IN ('A', 'S')
                          )",
                     params![signal_cutoff_ts, impact_grade_version],
@@ -2386,8 +2781,8 @@ impl ContractWhaleRepo for SqliteStore {
                 WHERE (
                         EXISTS (
                           SELECT 1 FROM contract_event_impact_grades g
-                           WHERE g.event_id = COALESCE(NULLIF(json_extract(contract_whale_signals.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signals.signal_id)
-                             AND g.grade_version IN (?3, 'cwm_impact_v3_3')
+                           WHERE g.event_id IN (contract_whale_signals.signal_id, COALESCE(NULLIF(json_extract(contract_whale_signals.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signals.signal_id))
+                             AND g.grade_version IN (?3, ?3 || '_btc_behavior_v1', ?3 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
                              AND g.state = 'confirmed' AND g.grade IN ('A', 'S')
                         )
                         AND ts < ?2
@@ -2395,16 +2790,16 @@ impl ContractWhaleRepo for SqliteStore {
                   OR (
                         NOT EXISTS (
                           SELECT 1 FROM contract_event_impact_grades g
-                           WHERE g.event_id = COALESCE(NULLIF(json_extract(contract_whale_signals.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signals.signal_id)
-                             AND g.grade_version IN (?3, 'cwm_impact_v3_3')
+                           WHERE g.event_id IN (contract_whale_signals.signal_id, COALESCE(NULLIF(json_extract(contract_whale_signals.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signals.signal_id))
+                             AND g.grade_version IN (?3, ?3 || '_btc_behavior_v1', ?3 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
                              AND g.state = 'confirmed' AND g.grade IN ('A', 'S')
                         )
                         AND (
                         (
                           EXISTS (
                             SELECT 1 FROM contract_event_impact_grades g
-                             WHERE g.event_id = COALESCE(NULLIF(json_extract(contract_whale_signals.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signals.signal_id)
-                               AND g.grade_version IN (?3, 'cwm_impact_v3_3')
+                             WHERE g.event_id IN (contract_whale_signals.signal_id, COALESCE(NULLIF(json_extract(contract_whale_signals.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signals.signal_id))
+                               AND g.grade_version IN (?3, ?3 || '_btc_behavior_v1', ?3 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
                                AND g.state = 'confirmed'
                                AND g.grade = 'B'
                           )
@@ -2414,8 +2809,8 @@ impl ContractWhaleRepo for SqliteStore {
                         (
                           NOT EXISTS (
                             SELECT 1 FROM contract_event_impact_grades g
-                             WHERE g.event_id = COALESCE(NULLIF(json_extract(contract_whale_signals.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signals.signal_id)
-                               AND g.grade_version IN (?3, 'cwm_impact_v3_3')
+                             WHERE g.event_id IN (contract_whale_signals.signal_id, COALESCE(NULLIF(json_extract(contract_whale_signals.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signals.signal_id))
+                               AND g.grade_version IN (?3, ?3 || '_btc_behavior_v1', ?3 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
                                AND g.state = 'confirmed'
                                AND g.grade = 'B'
                           )
@@ -2555,8 +2950,8 @@ fn archive_contract_whale_signals(
          WHERE s.ts < ?1
            AND EXISTS (
                  SELECT 1 FROM contract_event_impact_grades g
-                  WHERE g.event_id = COALESCE(NULLIF(json_extract(s.payload_json, '$.eventLifecycle.eventId'), ''), s.signal_id)
-                    AND g.grade_version IN (?2, 'cwm_impact_v3_3')
+                  WHERE g.event_id IN (s.signal_id, COALESCE(NULLIF(json_extract(s.payload_json, '$.eventLifecycle.eventId'), ''), s.signal_id))
+                    AND g.grade_version IN (?2, ?2 || '_btc_behavior_v1', ?2 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
                     AND g.state = 'confirmed'
                     AND g.grade IN ('A', 'S')
                )
@@ -2571,48 +2966,48 @@ fn archive_contract_whale_signals(
                archive_reason = 'confirmed_v3_a_s',
                impact_grade = (
                  SELECT g.grade FROM contract_event_impact_grades g
-                  WHERE g.event_id = COALESCE(NULLIF(json_extract(contract_whale_signal_permanent.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_permanent.signal_id)
-                    AND g.grade_version IN (?2, 'cwm_impact_v3_3')
+                  WHERE g.event_id IN (contract_whale_signal_permanent.signal_id, COALESCE(NULLIF(json_extract(contract_whale_signal_permanent.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_permanent.signal_id))
+                    AND g.grade_version IN (?2, ?2 || '_btc_behavior_v1', ?2 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
                     AND g.state = 'confirmed' AND g.grade IN ('A', 'S')
-                  ORDER BY (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
+                  ORDER BY (g.grade_version = ?2 || '_volume_timeframe_v1') DESC, (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
                   LIMIT 1
                ),
                impact_grade_version = (
                  SELECT g.grade_version FROM contract_event_impact_grades g
-                  WHERE g.event_id = COALESCE(NULLIF(json_extract(contract_whale_signal_permanent.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_permanent.signal_id)
-                    AND g.grade_version IN (?2, 'cwm_impact_v3_3')
+                  WHERE g.event_id IN (contract_whale_signal_permanent.signal_id, COALESCE(NULLIF(json_extract(contract_whale_signal_permanent.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_permanent.signal_id))
+                    AND g.grade_version IN (?2, ?2 || '_btc_behavior_v1', ?2 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
                     AND g.state = 'confirmed' AND g.grade IN ('A', 'S')
-                  ORDER BY (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
+                  ORDER BY (g.grade_version = ?2 || '_volume_timeframe_v1') DESC, (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
                   LIMIT 1
                ),
                impact_grade_state = (
                  SELECT g.state FROM contract_event_impact_grades g
-                  WHERE g.event_id = COALESCE(NULLIF(json_extract(contract_whale_signal_permanent.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_permanent.signal_id)
-                    AND g.grade_version IN (?2, 'cwm_impact_v3_3')
+                  WHERE g.event_id IN (contract_whale_signal_permanent.signal_id, COALESCE(NULLIF(json_extract(contract_whale_signal_permanent.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_permanent.signal_id))
+                    AND g.grade_version IN (?2, ?2 || '_btc_behavior_v1', ?2 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
                     AND g.state = 'confirmed' AND g.grade IN ('A', 'S')
-                  ORDER BY (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
+                  ORDER BY (g.grade_version = ?2 || '_volume_timeframe_v1') DESC, (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
                   LIMIT 1
                ),
                impact_reason_codes_json = (
                  SELECT g.reason_codes_json FROM contract_event_impact_grades g
-                  WHERE g.event_id = COALESCE(NULLIF(json_extract(contract_whale_signal_permanent.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_permanent.signal_id)
-                    AND g.grade_version IN (?2, 'cwm_impact_v3_3')
+                  WHERE g.event_id IN (contract_whale_signal_permanent.signal_id, COALESCE(NULLIF(json_extract(contract_whale_signal_permanent.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_permanent.signal_id))
+                    AND g.grade_version IN (?2, ?2 || '_btc_behavior_v1', ?2 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
                     AND g.state = 'confirmed' AND g.grade IN ('A', 'S')
-                  ORDER BY (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
+                  ORDER BY (g.grade_version = ?2 || '_volume_timeframe_v1') DESC, (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
                   LIMIT 1
                ),
                impact_evidence_json = (
                  SELECT g.evidence_json FROM contract_event_impact_grades g
-                  WHERE g.event_id = COALESCE(NULLIF(json_extract(contract_whale_signal_permanent.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_permanent.signal_id)
-                    AND g.grade_version IN (?2, 'cwm_impact_v3_3')
+                  WHERE g.event_id IN (contract_whale_signal_permanent.signal_id, COALESCE(NULLIF(json_extract(contract_whale_signal_permanent.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_permanent.signal_id))
+                    AND g.grade_version IN (?2, ?2 || '_btc_behavior_v1', ?2 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
                     AND g.state = 'confirmed' AND g.grade IN ('A', 'S')
-                  ORDER BY (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
+                  ORDER BY (g.grade_version = ?2 || '_volume_timeframe_v1') DESC, (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
                   LIMIT 1
                )
          WHERE EXISTS (
                  SELECT 1 FROM contract_event_impact_grades g
-                  WHERE g.event_id = COALESCE(NULLIF(json_extract(contract_whale_signal_permanent.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_permanent.signal_id)
-                    AND g.grade_version IN (?2, 'cwm_impact_v3_3')
+                  WHERE g.event_id IN (contract_whale_signal_permanent.signal_id, COALESCE(NULLIF(json_extract(contract_whale_signal_permanent.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_permanent.signal_id))
+                    AND g.grade_version IN (?2, ?2 || '_btc_behavior_v1', ?2 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
                     AND g.state = 'confirmed'
                     AND g.grade IN ('A', 'S')
                )
@@ -2641,24 +3036,24 @@ fn archive_contract_whale_signals(
           FROM contract_whale_signals s
          WHERE NOT EXISTS (
                  SELECT 1 FROM contract_event_impact_grades g
-                  WHERE g.event_id = COALESCE(NULLIF(json_extract(s.payload_json, '$.eventLifecycle.eventId'), ''), s.signal_id)
-                    AND g.grade_version IN (?3, 'cwm_impact_v3_3')
+                  WHERE g.event_id IN (s.signal_id, COALESCE(NULLIF(json_extract(s.payload_json, '$.eventLifecycle.eventId'), ''), s.signal_id))
+                    AND g.grade_version IN (?3, ?3 || '_btc_behavior_v1', ?3 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
                     AND g.state = 'confirmed'
                     AND g.grade IN ('A', 'S')
                )
            AND (
                  (EXISTS (
                     SELECT 1 FROM contract_event_impact_grades g
-                     WHERE g.event_id = COALESCE(NULLIF(json_extract(s.payload_json, '$.eventLifecycle.eventId'), ''), s.signal_id)
-                       AND g.grade_version IN (?3, 'cwm_impact_v3_3')
+                     WHERE g.event_id IN (s.signal_id, COALESCE(NULLIF(json_extract(s.payload_json, '$.eventLifecycle.eventId'), ''), s.signal_id))
+                       AND g.grade_version IN (?3, ?3 || '_btc_behavior_v1', ?3 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
                        AND g.state = 'confirmed'
                        AND g.grade = 'B'
                   ) AND s.ts < ?1)
                  OR
                  (NOT EXISTS (
                     SELECT 1 FROM contract_event_impact_grades g
-                     WHERE g.event_id = COALESCE(NULLIF(json_extract(s.payload_json, '$.eventLifecycle.eventId'), ''), s.signal_id)
-                       AND g.grade_version IN (?3, 'cwm_impact_v3_3')
+                     WHERE g.event_id IN (s.signal_id, COALESCE(NULLIF(json_extract(s.payload_json, '$.eventLifecycle.eventId'), ''), s.signal_id))
+                       AND g.grade_version IN (?3, ?3 || '_btc_behavior_v1', ?3 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
                        AND g.state = 'confirmed'
                        AND g.grade = 'B'
                   ) AND s.ts < ?2)
@@ -2674,37 +3069,37 @@ fn archive_contract_whale_signals(
                archive_reason = 'retention_ordinary',
                impact_grade = (
                  SELECT g.grade FROM contract_event_impact_grades g
-                  WHERE g.event_id = COALESCE(NULLIF(json_extract(contract_whale_signal_archive.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_archive.signal_id)
-                    AND g.grade_version IN (?2, 'cwm_impact_v3_3')
-                  ORDER BY (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
+                  WHERE g.event_id IN (contract_whale_signal_archive.signal_id, COALESCE(NULLIF(json_extract(contract_whale_signal_archive.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_archive.signal_id))
+                    AND g.grade_version IN (?2, ?2 || '_btc_behavior_v1', ?2 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
+                  ORDER BY (g.grade_version = ?2 || '_volume_timeframe_v1') DESC, (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
                   LIMIT 1
                ),
                impact_grade_version = (
                  SELECT g.grade_version FROM contract_event_impact_grades g
-                  WHERE g.event_id = COALESCE(NULLIF(json_extract(contract_whale_signal_archive.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_archive.signal_id)
-                    AND g.grade_version IN (?2, 'cwm_impact_v3_3')
-                  ORDER BY (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
+                  WHERE g.event_id IN (contract_whale_signal_archive.signal_id, COALESCE(NULLIF(json_extract(contract_whale_signal_archive.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_archive.signal_id))
+                    AND g.grade_version IN (?2, ?2 || '_btc_behavior_v1', ?2 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
+                  ORDER BY (g.grade_version = ?2 || '_volume_timeframe_v1') DESC, (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
                   LIMIT 1
                ),
                impact_grade_state = (
                  SELECT g.state FROM contract_event_impact_grades g
-                  WHERE g.event_id = COALESCE(NULLIF(json_extract(contract_whale_signal_archive.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_archive.signal_id)
-                    AND g.grade_version IN (?2, 'cwm_impact_v3_3')
-                  ORDER BY (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
+                  WHERE g.event_id IN (contract_whale_signal_archive.signal_id, COALESCE(NULLIF(json_extract(contract_whale_signal_archive.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_archive.signal_id))
+                    AND g.grade_version IN (?2, ?2 || '_btc_behavior_v1', ?2 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
+                  ORDER BY (g.grade_version = ?2 || '_volume_timeframe_v1') DESC, (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
                   LIMIT 1
                ),
                impact_reason_codes_json = (
                  SELECT g.reason_codes_json FROM contract_event_impact_grades g
-                  WHERE g.event_id = COALESCE(NULLIF(json_extract(contract_whale_signal_archive.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_archive.signal_id)
-                    AND g.grade_version IN (?2, 'cwm_impact_v3_3')
-                  ORDER BY (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
+                  WHERE g.event_id IN (contract_whale_signal_archive.signal_id, COALESCE(NULLIF(json_extract(contract_whale_signal_archive.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_archive.signal_id))
+                    AND g.grade_version IN (?2, ?2 || '_btc_behavior_v1', ?2 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
+                  ORDER BY (g.grade_version = ?2 || '_volume_timeframe_v1') DESC, (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
                   LIMIT 1
                ),
                impact_evidence_json = (
                  SELECT g.evidence_json FROM contract_event_impact_grades g
-                  WHERE g.event_id = COALESCE(NULLIF(json_extract(contract_whale_signal_archive.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_archive.signal_id)
-                    AND g.grade_version IN (?2, 'cwm_impact_v3_3')
-                  ORDER BY (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
+                  WHERE g.event_id IN (contract_whale_signal_archive.signal_id, COALESCE(NULLIF(json_extract(contract_whale_signal_archive.payload_json, '$.eventLifecycle.eventId'), ''), contract_whale_signal_archive.signal_id))
+                    AND g.grade_version IN (?2, ?2 || '_btc_behavior_v1', ?2 || '_volume_timeframe_v1', 'cwm_impact_v3_3')
+                  ORDER BY (g.grade_version = ?2 || '_volume_timeframe_v1') DESC, (g.grade_version = ?2) DESC, g.assessed_at_ms DESC
                   LIMIT 1
                )
         "#,
@@ -2797,6 +3192,64 @@ fn run_contract_wal_checkpoint(conn: &rusqlite::Connection) -> WalCheckpointResu
             error: Some(format!("{error:#}")),
         },
     }
+}
+
+/// Update delivery metadata without replacing raw detector evidence or ever
+/// erasing a confirmed receipt after a failed/dry-run attempt.
+fn update_contract_whale_delivery_row(
+    conn: &rusqlite::Connection,
+    signal_id: &str,
+    sent: bool,
+    sent_at_ms: Option<i64>,
+    tape_eligible: bool,
+) -> anyhow::Result<usize> {
+    let existing = conn
+        .query_row(
+            "SELECT payload_json, discord_sent, discord_sent_at
+         FROM contract_whale_signals WHERE signal_id = ?1",
+            [signal_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, Option<i64>>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((json, already_sent, previous_sent_at)) = existing else {
+        return Ok(0);
+    };
+    let mut signal: ContractWhaleSignal = serde_json::from_str(&json)?;
+    signal.discord_sent = already_sent || sent;
+    signal.discord_sent_at = if signal.discord_sent {
+        previous_sent_at
+            .filter(|_| already_sent)
+            .max(sent_at_ms.filter(|_| sent))
+    } else {
+        None
+    };
+    if tape_eligible {
+        signal.discord_eligible = true;
+        signal.discord_would_send = true;
+        signal.discord_reason = "event_tape_visible".to_string();
+    }
+    if signal.discord_sent {
+        signal.discord_reason = "sent".to_string();
+    }
+    conn.execute(
+        "UPDATE contract_whale_signals
+         SET discord_eligible = ?2, discord_sent = ?3, discord_sent_at = ?4, payload_json = ?5
+         WHERE signal_id = ?1",
+        params![
+            signal_id,
+            bool_to_int(signal.discord_eligible),
+            bool_to_int(signal.discord_sent),
+            signal.discord_sent_at,
+            serde_json::to_string(&signal)?
+        ],
+    )
+    .context("failed to update contract whale discord status")
 }
 
 fn decode_signal_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ContractWhaleSignal> {
@@ -3206,6 +3659,298 @@ fn bool_to_int(value: bool) -> i64 {
 mod query_path_tests {
     use super::*;
 
+    fn latest_test_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<String> {
+        Ok(serde_json::to_string(&(
+            row.get::<_, String>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, i64>(2)?,
+            row.get::<_, Option<i64>>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, Option<String>>(5)?,
+        ))
+        .unwrap())
+    }
+
+    fn latest_test_query(
+        conn: &rusqlite::Connection,
+        symbol: &str,
+        limit: usize,
+        offset: usize,
+        optimized: bool,
+    ) -> (Vec<String>, i32) {
+        let (sql, tier_limit) = if optimized {
+            latest_symbol_sql(limit, offset)
+        } else {
+            (LEGACY_LATEST_SYMBOL_SQL, None)
+        };
+        let mut stmt = conn.prepare(sql).unwrap();
+        assert_eq!(stmt.column_count(), 6);
+        let rows = if let Some(tier_limit) = tier_limit {
+            stmt.query_map(
+                params![symbol, limit as i64, offset as i64, tier_limit],
+                latest_test_row,
+            )
+            .unwrap()
+        } else {
+            stmt.query_map(
+                params![symbol, limit as i64, offset as i64],
+                latest_test_row,
+            )
+            .unwrap()
+        }
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+        (rows, stmt.get_status(rusqlite::StatementStatus::VmStep))
+    }
+
+    #[test]
+    fn latest_single_row_does_not_scan_all_retained_payloads() {
+        let conn = general_query_fixture();
+        let (rows, steps) = latest_test_query(&conn, "BTC", 1, 0, true);
+        assert_eq!(rows.len(), 1);
+        assert!(
+            steps < 1000,
+            "one latest row should use bounded tier heads, got {steps} VM steps"
+        );
+    }
+
+    #[test]
+    fn latest_tier_heads_preserve_full_projection_duplicates_order_and_pages() {
+        let conn = general_query_fixture();
+        // The fixture deliberately repeats identical (ts,id) in all three
+        // tiers with different payloads. Keep every row and its metadata.
+        for table in [
+            "contract_whale_signals",
+            "contract_whale_signal_archive",
+            "contract_whale_signal_permanent",
+        ] {
+            conn.execute_batch(&format!(
+                "UPDATE {table} SET discord_sent_at=ts+1000 WHERE discord_sent=1"
+            ))
+            .unwrap();
+        }
+        for symbol in ["BTC", "ETH", "MISSING"] {
+            for limit in [0, 1, 3, 7, 20, 500, usize::MAX, i64::MAX as usize] {
+                for offset in [0, 1, 2, 7, 360, usize::MAX, i64::MAX as usize] {
+                    let old = latest_test_query(&conn, symbol, limit, offset, false).0;
+                    let new = latest_test_query(&conn, symbol, limit, offset, true).0;
+                    assert_eq!(new, old, "{symbol} limit={limit} offset={offset}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn latest_tier_limit_falls_back_on_signed_cast_or_sum_overflow() {
+        assert_eq!(latest_symbol_sql(1, 7).1, Some(8));
+        assert_eq!(latest_symbol_sql(0, 5).1, Some(5));
+        if usize::BITS == 64 {
+            assert_eq!(latest_symbol_sql(usize::MAX, 0).1, None);
+            assert_eq!(latest_symbol_sql(1, usize::MAX).1, None);
+            assert_eq!(latest_symbol_sql(i64::MAX as usize, 1).1, None);
+        }
+    }
+
+    fn general_query_fixture() -> rusqlite::Connection {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        for table in [
+            "contract_whale_signals",
+            "contract_whale_signal_archive",
+            "contract_whale_signal_permanent",
+        ] {
+            conn.execute_batch(&format!(
+                "CREATE TABLE {table} (signal_id TEXT, ts INTEGER, symbol TEXT, market_type TEXT,
+                 severity TEXT, signal_type TEXT, direction TEXT, discord_sent INTEGER,
+                 window_sec INTEGER, exchanges_json TEXT, net_volume_btc REAL,
+                 total_notional_usd REAL, payload_json TEXT, discord_eligible INTEGER,
+                 discord_sent_at INTEGER, active_sources_json TEXT, threshold_profile TEXT);
+                 CREATE INDEX {table}_symbol_ts ON {table}(symbol, ts DESC, signal_id DESC);"
+            ))
+            .unwrap();
+            for i in 0..120 {
+                let profile = [
+                    None,
+                    Some(""),
+                    Some("default"),
+                    Some(" default "),
+                    Some("other"),
+                ][i % 5];
+                let payload = serde_json::json!({
+                    "id": format!("{table}:{i}"),
+                    "impactLevel": if i % 3 == 0 { Some("B") } else { None },
+                    "impact_level": if i % 2 == 0 { "A" } else { "b" }
+                })
+                .to_string();
+                conn.execute(&format!("INSERT INTO {table} VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,1,NULL,'{{}}',?14)"),
+                    params![format!("id:{i:03}"), (i / 3) as i64 - 5,
+                        if i % 4 == 0 { "ETH" } else { "BTC" },
+                        if i % 7 == 0 { "spot" } else { "perp" },
+                        if i % 2 == 0 { "high" } else { "low" }, "flow", "buy", i % 2,
+                        if i % 3 == 0 { 15 } else { 60 }, "[{\"exchange\":\"binance\"}]",
+                        i as f64 - 60.0, i as f64 * 1000.0, payload, profile]).unwrap();
+            }
+        }
+        conn.execute_batch(
+            "CREATE VIEW contract_whale_signals_history AS
+            SELECT * FROM contract_whale_signals UNION ALL
+            SELECT * FROM contract_whale_signal_archive UNION ALL
+            SELECT * FROM contract_whale_signal_permanent;",
+        )
+        .unwrap();
+        conn
+    }
+
+    fn general_test_filters(values: &[rusqlite::types::Value]) -> GeneralSignalPredicates {
+        use rusqlite::types::Value;
+        let has = |i: usize| values[i] != Value::Null;
+        GeneralSignalPredicates {
+            symbol: has(0),
+            severity: has(1),
+            signal_type: has(2),
+            direction: has(3),
+            from_ts: has(4),
+            to_ts: has(5),
+            discord_sent: has(6),
+            window_sec: has(7),
+            exchange_like: has(8),
+            min_abs_net_volume_btc: has(9),
+            min_notional_usd: has(10),
+            impact_level: has(11),
+            threshold_profile: has(13),
+            cursor_ts: has(14),
+        }
+    }
+
+    fn query_payloads(
+        conn: &rusqlite::Connection,
+        sql: &str,
+        values: &[rusqlite::types::Value],
+    ) -> Vec<String> {
+        conn.prepare(sql)
+            .unwrap()
+            .query_map(params_from_iter(values), |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<String>>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn general_baseline_query_searches_all_history_indexes() {
+        use rusqlite::types::Value;
+        let conn = general_query_fixture();
+        let mut values = vec![Value::Null; 18];
+        values[0] = "BTC".to_string().into();
+        values[4] = 10.into();
+        values[5] = 30.into();
+        values[7] = 60.into();
+        values[13] = "default".to_string().into();
+        values[16] = 500.into();
+        values[17] = 0.into();
+        let sql = general_signal_sql(general_test_filters(&values));
+        let plan: Vec<String> = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map(params_from_iter(&values), |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        for table in [
+            "contract_whale_signals",
+            "contract_whale_signal_archive",
+            "contract_whale_signal_permanent",
+        ] {
+            assert!(
+                plan.iter()
+                    .any(|step| step.starts_with(&format!("SEARCH {table} USING INDEX"))),
+                "{table}: {plan:?}"
+            );
+        }
+        assert!(!query_payloads(&conn, &sql, &values).is_empty());
+    }
+
+    #[test]
+    fn general_bound_predicates_preserve_legacy_rows_order_and_pages() {
+        use rusqlite::types::Value;
+        let conn = general_query_fixture();
+        // Already-normalized binding values: SQL generation must use presence,
+        // including Some(false), negative/zero bounds and partial cursors.
+        let choices: Vec<Vec<Value>> = vec![
+            vec![
+                Value::Null,
+                "BTC".to_string().into(),
+                "ETH".to_string().into(),
+            ],
+            vec![
+                Value::Null,
+                "high".to_string().into(),
+                "low".to_string().into(),
+            ],
+            vec![Value::Null, "flow".to_string().into()],
+            vec![Value::Null, "buy".to_string().into()],
+            vec![Value::Null, (-5).into(), 0.into(), 10.into()],
+            vec![Value::Null, 0.into(), 20.into(), 34.into()],
+            vec![Value::Null, 0.into(), 1.into()],
+            vec![Value::Null, 15.into(), 60.into()],
+            vec![
+                Value::Null,
+                "%\"exchange\":\"binance\"%".to_string().into(),
+                "%b_n_nce%".to_string().into(),
+            ],
+            vec![Value::Null, 10.0.into(), 60.0.into()],
+            vec![Value::Null, 1000.0.into(), 50000.0.into()],
+            vec![Value::Null, "A".to_string().into(), "B".to_string().into()],
+            vec![Value::Null, "version_without_grade".to_string().into()],
+            vec![
+                Value::Null,
+                "default".to_string().into(),
+                "other".to_string().into(),
+                " default ".to_string().into(),
+            ],
+            vec![Value::Null, 0.into(), 20.into()],
+            vec![Value::Null, "id:060".to_string().into()],
+            vec![0.into(), 1.into(), 7.into(), 500.into()],
+            vec![0.into(), 1.into(), 8.into()],
+        ];
+        let mut nonempty = 0;
+        // Explicit one-filter cases retain useful nonempty coverage; then vary
+        // combinations deterministically without a random test dependency.
+        let mut cases = vec![vec![Value::Null; 18]];
+        cases[0][16] = 500.into();
+        cases[0][17] = 0.into();
+        for (index, options) in choices.iter().enumerate().take(16) {
+            for option in options {
+                let mut values = cases[0].clone();
+                values[index] = option.clone();
+                cases.push(values);
+            }
+        }
+        let mut seed = 91273u64;
+        for _ in 0..512 {
+            let values = choices
+                .iter()
+                .map(|options| {
+                    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    options[((seed >> 32) as usize) % options.len()].clone()
+                })
+                .collect();
+            cases.push(values);
+        }
+        for (i, values) in cases.iter().enumerate() {
+            let old = query_payloads(&conn, LEGACY_GENERAL_SIGNAL_SQL, values);
+            nonempty += usize::from(!old.is_empty());
+            let new = query_payloads(
+                &conn,
+                &general_signal_sql(general_test_filters(values)),
+                values,
+            );
+            assert_eq!(new, old, "case {i}: {values:?}");
+        }
+        assert!(
+            nonempty >= 40,
+            "insufficient nonempty equivalence coverage: {nonempty}"
+        );
+    }
+
     #[test]
     fn symbol_range_notional_query_selects_event_feed_path() {
         let query = ContractWhaleSignalQuery {
@@ -3257,4 +4002,52 @@ mod query_path_tests {
             ContractWhaleSignalQueryPath::General
         );
     }
+}
+
+/// Indexed compatibility lookup for pre-alias process deliveries. Never scans
+/// unrelated signal history and never mutates historical receipts.
+pub(crate) fn existing_event_tape_process_delivery(
+    conn: &rusqlite::Connection,
+    signal: &ContractWhaleSignal,
+    sent_only: bool,
+) -> anyhow::Result<Option<String>> {
+    if let Some(phase) =
+        crate::contract_whale_monitor::behavior_process::behavior_phase_metadata(signal)
+    {
+        return Ok(conn.query_row(
+            "SELECT aliases.delivery_signal_id FROM contract_whale_event_tape_aliases aliases
+             JOIN contract_whale_discord_outbox outbox ON outbox.signal_id=aliases.delivery_signal_id
+             WHERE aliases.source_signal_id=?1 AND (?2=0 OR outbox.status='sent')",
+            params![phase.alias, sent_only], |row| row.get::<_, String>(0),
+        ).optional()?);
+    }
+    let Some(process) =
+        crate::contract_whale_monitor::event_lifecycle::validated_process_id(signal)
+    else {
+        return Ok(None);
+    };
+    let mut stmt = conn.prepare(
+        "SELECT signal_id, payload_json FROM contract_whale_discord_outbox
+         WHERE signal_id >= ?1 AND signal_id < ?2 AND (?3 = 0 OR status = 'sent')
+         ORDER BY CASE WHEN status = 'sent' THEN 0 ELSE 1 END, created_at LIMIT 512",
+    )?;
+    let candidates = stmt.query_map(
+        params![format!("{process}:"), format!("{process};"), sent_only],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )?;
+    for candidate in candidates {
+        let (id, json) = candidate?;
+        if serde_json::from_str::<ContractWhaleSignal>(&json)
+            .ok()
+            .is_some_and(|old| {
+                crate::contract_whale_monitor::event_lifecycle::validated_process_id(&old)
+                    == Some(process)
+                    && old.symbol == signal.symbol
+                    && old.direction == signal.direction
+            })
+        {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
 }

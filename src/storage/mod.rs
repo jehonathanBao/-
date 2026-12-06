@@ -21,3 +21,8 @@ pub use runtime_retention_repo::{RuntimeRetentionPolicy, RuntimeRetentionPruneRe
 pub use snapshot_service::{SnapshotService, StorageState};
 pub use sqlite::SqliteStore;
 pub use storage_health::{StorageHealthSnapshot, StorageHealthTracker};
+
+pub mod trader_context_repo;
+mod trader_context_capacity_native;
+
+pub(crate) mod trader_context_venue_prices;

@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowUpRightIcon, ArrowPathIcon, PauseIcon, PlayIcon } from "@heroicons/react/24/outline";
-import PriceChart from "./PriceChart.jsx";
-import EventTraceTimeline from "./EventTraceTimeline.jsx";
-import MarketObservatory from "./observatory/MarketObservatory.jsx";
+import PressureField from "./pressure-field/PressureField.jsx";
 import { fetchMonitorFlowSnapshot } from "../api/monitorFlow.js";
 
 const REFRESH_INTERVAL_MS = 8_000;
 const MAX_VISIBLE_EVENTS = 80;
+const EMPTY_SIGNALS = Object.freeze([]);
+const MODULE_LABELS = {
+  contractBtc: "BTC 合约", contractEth: "ETH 合约", contractEventsBtc: "BTC 合约历史", contractEventsEth: "ETH 合约历史",
+  spotBtc: "BTC 现货", spotEth: "ETH 现货", orderflow: "订单流", scanLogs: "运行记录", system: "系统状态",
+};
 const FILTERS = [
   ["all", "全部"],
   ["contract", "合约"],
@@ -17,9 +20,51 @@ const FILTERS = [
   ["system", "系统"],
 ];
 
+function mergeMonitorSnapshot(previous, next) {
+  if (!next?.modules) return next;
+  const merged = { ...next, fetchedAtMs: next.fetchedAtMs ?? previous?.fetchedAtMs ?? null };
+  for (const market of ["contract", "spot"]) {
+    merged[market] = { ...next[market] };
+    for (const symbol of ["BTC", "ETH"]) {
+      const key = `${market}${symbol === "BTC" ? "Btc" : "Eth"}`;
+      const saved = previous?.[market]?.[symbol];
+      if (next.modules[key]?.status === "pending") merged[market][symbol] = saved || null;
+      if (next.modules[key]?.status === "error" && saved) {
+        const incoming = merged[market][symbol];
+        merged[market][symbol] = { ...incoming, summary: saved.summary ?? incoming?.summary };
+        if (market === "spot") merged[market][symbol].items = saved.items || [];
+      }
+    }
+  }
+  merged.contract.eventsBySymbol = {};
+  for (const symbol of ["BTC", "ETH"]) {
+    const key = `contractEvents${symbol === "BTC" ? "Btc" : "Eth"}`;
+    const saved = previous?.contract?.eventsBySymbol?.[symbol]
+      ?? previous?.contract?.events?.filter(item => baseSymbol(item.symbol) === symbol) ?? [];
+    merged.contract.eventsBySymbol[symbol] = next.modules[key]?.status === "ready"
+      ? next.contract.eventsBySymbol?.[symbol] ?? next.contract.events?.filter(item => baseSymbol(item.symbol) === symbol) ?? []
+      : saved;
+  }
+  merged.contract.events = [...merged.contract.eventsBySymbol.BTC, ...merged.contract.eventsBySymbol.ETH];
+  for (const key of ["orderflow", "scanLogs", "system"]) {
+    if (next.modules[key]?.status !== "ready" && previous?.[key]) merged[key] = previous[key];
+  }
+  return merged;
+}
+
+function moduleUnsettled(snapshot, key) {
+  const status = snapshot?.modules?.[key]?.status;
+  return status === "pending" || status === "error";
+}
+
+function moduleReadingNote(snapshot, key) {
+  const status = snapshot?.modules?.[key]?.status;
+  return status === "pending" ? " · 同步中 / 上次快照" : status === "error" ? " · 已过期 / 上次快照" : "";
+}
+
 export default function MonitorFlowDashboard({
   discordConnected = false,
-  rawInboxSignals = [],
+  rawInboxSignals = EMPTY_SIGNALS,
   runtimeBoundary = null,
   signalsError = null,
   wsStatus = "idle",
@@ -34,21 +79,37 @@ export default function MonitorFlowDashboard({
   const [activeEventIds, setActiveEventIds] = useState(() => new Set());
   const eventSignaturesRef = useRef(new Map());
   const activityReadyRef = useRef(false);
+  const pulseTimersRef = useRef(new Map());
+  const mountedRef = useRef(false);
+  const requestRef = useRef(null);
 
   const refresh = useCallback(async () => {
-    setRefreshError(null);
+    if (!mountedRef.current || requestRef.current) return;
+    const request = {};
+    requestRef.current = request;
+    const isCurrent = () => mountedRef.current && requestRef.current === request;
+    setLoading(true);
     try {
-      const next = await fetchMonitorFlowSnapshot();
-      setSnapshot(next);
+      const next = await fetchMonitorFlowSnapshot({ onPartial: partial => {
+        if (isCurrent()) setSnapshot(previous => mergeMonitorSnapshot(previous, partial));
+      } });
+      if (!isCurrent()) return;
+      setSnapshot(previous => mergeMonitorSnapshot(previous, next));
+      setRefreshError(null);
     } catch (error) {
-      setRefreshError(error?.message || "monitor_flow_unavailable");
+      if (isCurrent()) setRefreshError(error?.message || "monitor_flow_unavailable");
     } finally {
-      setLoading(false);
+      if (isCurrent()) {
+        requestRef.current = null;
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     refresh();
+    return () => { mountedRef.current = false; requestRef.current = null; };
   }, [refresh]);
 
   useEffect(() => {
@@ -73,11 +134,11 @@ export default function MonitorFlowDashboard({
   }, []);
 
   const events = useMemo(
-    () => buildMonitorFlowEvents(snapshot, rawInboxSignals).slice(0, MAX_VISIBLE_EVENTS),
+    () => buildMonitorFlowEvents(snapshot, rawInboxSignals),
     [rawInboxSignals, snapshot],
   );
   const visibleEvents = useMemo(
-    () => (activeFilter === "all" ? events : events.filter((event) => event.channel === activeFilter)),
+    () => (activeFilter === "all" ? events.filter(event => event.channel !== "system") : events.filter((event) => event.channel === activeFilter)).slice(0, MAX_VISIBLE_EVENTS),
     [activeFilter, events],
   );
   const pulse = useMemo(() => buildBtcPulse(snapshot), [snapshot]);
@@ -86,8 +147,14 @@ export default function MonitorFlowDashboard({
     [discordConnected, events, runtimeBoundary, snapshot, wsStatus],
   );
 
+  useEffect(() => () => {
+    pulseTimersRef.current.forEach(timer => window.clearTimeout(timer));
+    pulseTimersRef.current.clear();
+  }, []);
+
   useEffect(() => {
-    const currentSignatures = new Map(events.map(event => [event.id, `${event.value}|${event.state}|${event.secondary}`]));
+    // Request freshness labels are not new market evidence.
+    const currentSignatures = new Map(events.map(event => [event.id, `${event.value}|${event.state}|${event.secondary.replace(/ · (同步中|已过期) \/ 上次快照$/, "")}`]));
     if (!activityReadyRef.current) {
       activityReadyRef.current = true;
       eventSignaturesRef.current = currentSignatures;
@@ -98,28 +165,39 @@ export default function MonitorFlowDashboard({
       if (eventSignaturesRef.current.get(id) !== signature) changedIds.add(id);
     });
     eventSignaturesRef.current = currentSignatures;
-    if (!changedIds.size || reducedMotion) {
-      setActiveEventIds(new Set());
+    if (reducedMotion) {
+      pulseTimersRef.current.forEach(timer => window.clearTimeout(timer));
+      pulseTimersRef.current.clear();
+      setActiveEventIds(previous => previous.size ? new Set() : previous);
       return undefined;
     }
-    setActiveEventIds(changedIds);
-    const timer = window.setTimeout(() => setActiveEventIds(new Set()), 2_200);
-    return () => window.clearTimeout(timer);
+    if (!changedIds.size) return undefined;
+    setActiveEventIds(previous => new Set([...previous, ...changedIds]));
+    changedIds.forEach(id => {
+      window.clearTimeout(pulseTimersRef.current.get(id));
+      pulseTimersRef.current.set(id, window.setTimeout(() => {
+        pulseTimersRef.current.delete(id);
+        setActiveEventIds(previous => {
+          if (!previous.has(id)) return previous;
+          const next = new Set(previous);
+          next.delete(id);
+          return next;
+        });
+      }, 2_200));
+    });
+    return undefined;
   }, [events, reducedMotion]);
 
 
-  const pricePoints = useMemo(() => (snapshot?.orderflow?.candles || []).map(candle => ({
-    time: candle.time,
-    price: candle.close,
-  })), [snapshot]);
-  const focus = events.find(event => event.channel === "contract") || null;
-  const streamState = paused ? "PAUSED" : loading ? "CONNECTING" : refreshError || !health.activeLinks ? "WAITING" : "LIVE";
+  const pendingModules = Object.entries(snapshot?.modules || {}).filter(([, module]) => module.status === "pending").map(([key]) => MODULE_LABELS[key]);
+  const moduleErrors = Object.entries(snapshot?.modules || {}).filter(([, module]) => module.status === "error").map(([key]) => MODULE_LABELS[key]);
+  const streamState = paused ? "PAUSED" : loading ? "CONNECTING" : refreshError || moduleErrors.length || !health.activeLinks ? "WAITING" : "LIVE";
 
   return (
     <section className={`monitor-flow ${pageVisible ? "is-visible" : "is-backgrounded"} ${reducedMotion ? "reduce-motion" : ""}`} data-testid="monitor-flow-dashboard">
       <div className="monitor-flow-hero">
         <div>
-          <p className="monitor-flow-kicker"><span aria-hidden="true">01</span> MARKET OVERVIEW</p>
+          <p className="monitor-flow-kicker">市场总览 / 资金行为</p>
           <div className="monitor-flow-title-row">
             <h1>全市场实时监控流</h1>
             <span className={`monitor-flow-live ${streamState !== "LIVE" ? "is-paused" : ""}`}><i aria-hidden="true" />{streamState}</span>
@@ -135,9 +213,10 @@ export default function MonitorFlowDashboard({
         </div>
       </div>
 
-      {signalsError || refreshError ? (
+      {pendingModules.length ? <p className="monitor-flow-subtitle" data-testid="monitor-flow-pending" role="status">正在加载：{pendingModules.join("、")}；已返回的真实数据独立显示。</p> : null}
+      {signalsError || refreshError || moduleErrors.length ? (
         <div className="monitor-flow-warning" role="status">
-          部分数据源暂时不可用，页面保留最近一次成功快照。{signalsError ? ` 信号：${signalsError}` : ""}
+          部分数据源暂时不可用，页面保留最近一次成功快照。{moduleErrors.length ? ` 查询失败：${moduleErrors.join("、")}。` : ""}{signalsError ? ` 信号：${signalsError}` : ""}
         </div>
       ) : null}
 
@@ -148,47 +227,20 @@ export default function MonitorFlowDashboard({
         <HudCell label="Discord 通知" value={discordConnected ? "已配置" : "独立门控"} detail={health.discordDetail} tone={discordConnected ? "ok" : "neutral"} />
       </div>
 
-      <section className="terminal-overview-grid control-room-overview" aria-label="主力观察工作台">
-        <aside className="control-room-market-list" aria-label="市场观察入口">
-          <div><p className="control-room-eyebrow">MARKET DIRECTORY</p><h2>观察市场</h2></div>
-          {[
-            ['01', 'BTC / PERP', '比特币合约', '/contract-whale/btc'],
-            ['02', 'ETH / PERP', '以太坊合约', '/contract-whale/eth'],
-            ['03', 'SPOT FLOW', '现货成交证据', '/spot-monitor/btc'],
-            ['04', 'ORDER FLOW', '主动买卖与 Delta', '/binance-orderflow'],
-            ['05', 'ALT MARKETS', '山寨合约异动', '/alt-contract-monitor'],
-          ].map(([number, title, subtitle, href]) => <Link key={number} to={href}><small>{number}</small><span><strong>{title}</strong><em>{subtitle}</em></span><ArrowUpRightIcon aria-hidden="true"/></Link>)}
-          <div className="control-room-market-note"><span aria-hidden="true">＋</span><p>跟踪市场证据<br/>不推断账户身份</p></div>
-        </aside>
-        <div className="control-room-price-stack">
-        <PriceChart points={pricePoints} title="BTC 价格走势" symbol="BTC" loading={loading} description="Binance 永续 · 1H K 线收盘价" />
-          <section className="monitor-flow-panel monitor-flow-pulse">
-            <header className="monitor-flow-panel-header"><div><p>FLOW SNAPSHOT</p><h2>BTC 当前脉冲</h2></div><Link to="/binance-orderflow">查看订单流 <ArrowUpRightIcon aria-hidden="true" /></Link></header>
-            <div className="monitor-flow-pulse-grid">{pulse.map(item => <PulseCell item={item} key={item.label} />)}</div>
-          </section>
-        </div>
-        <aside className="terminal-focus-card">
-          <div className="terminal-section-title"><div><p>ON THE RADAR</p><h2>重点观察</h2></div><span className="terminal-section-number">02</span></div>
-          {focus ? <>
-            <div className="terminal-focus-asset"><span className="terminal-focus-symbol">{focus.symbol}</span><span className={`severity-${focus.severity}`}>{focus.state}</span></div>
-            <h3>最新合约 · {focus.title}</h3>
-            <p className="terminal-focus-copy">{focus.detail}</p>
-            <div className={`terminal-focus-value direction-${focus.direction}`}><strong>{focus.value}</strong><span>{focus.secondary}</span></div>
-            <div className="terminal-focus-foot"><span>{formatRelativeTime(focus.ts)} · 最近合约事件</span><span>{focus.pushState}</span></div>
-          </> : <div className="terminal-focus-empty"><span aria-hidden="true">⌁</span><h3>等待主力行为线索</h3><p>符合展示标准的合约事件会出现在这里。</p></div>}
-          <Link className="terminal-focus-link" to={focus?.href || "/contract-whale/btc"}>打开合约监控<ArrowUpRightIcon aria-hidden="true" /></Link>
-          <p className="terminal-disclaimer">公开成交证据推断 · 不代表账户身份确认</p>
-        </aside>
+      <section className="flow-overview-workspace" aria-label="主力观察工作台">
+        <nav className="flow-market-links" aria-label="市场观察入口">
+          <Link to="/contract-whale/btc"><b>BTC</b> 永续合约 <ArrowUpRightIcon aria-hidden="true"/></Link>
+          <Link to="/contract-whale/eth"><b>ETH</b> 永续合约 <ArrowUpRightIcon aria-hidden="true"/></Link>
+          <Link to="/spot-monitor/btc"><b>SPOT</b> 现货成交</Link>
+          <Link to="/binance-orderflow"><b>FLOW</b> 订单流</Link>
+        </nav>
+        <PressureField trend={snapshot?.contract?.BTC?.summary?.enabled === false ? null : snapshot?.contract?.BTC?.summary?.trend60s} events={snapshot?.contract?.events} symbol="BTC"
+          loading={loading} paused={paused} stale={Boolean(refreshError || snapshot?.contract?.BTC?.error || moduleUnsettled(snapshot, "contractBtc"))} eventsStale={Boolean(refreshError || snapshot?.contract?.eventErrors?.BTC || snapshot?.contract?.error || moduleUnsettled(snapshot, "contractEventsBtc"))}/>
+        <section className="monitor-flow-panel monitor-flow-pulse">
+          <header className="monitor-flow-panel-header"><div><p>FLOW SNAPSHOT</p><h2>BTC 当前脉冲</h2></div><Link to="/binance-orderflow">查看订单流 <ArrowUpRightIcon aria-hidden="true" /></Link></header>
+          <div className="monitor-flow-pulse-grid">{pulse.map(item => <PulseCell item={item} key={item.label} />)}</div>
+        </section>
       </section>
-
-      <MarketObservatory
-        samples={snapshot?.orderflow?.source === "binance_futures_kline_public_fallback" ? [] : snapshot?.orderflow?.candles}
-        observations={snapshot?.contract?.events}
-        symbol="BTC"
-        paused={paused}
-        stale={Boolean(refreshError || snapshot?.contract?.error)}
-      />
-      <EventTraceTimeline items={visibleEvents} />
 
       <div className="monitor-flow-layout">
         <section className="monitor-flow-panel monitor-flow-tape">
@@ -199,7 +251,7 @@ export default function MonitorFlowDashboard({
           <div className="monitor-flow-filters" aria-label="事件类型筛选">
             {FILTERS.map(([key, label]) => (
               <button aria-pressed={activeFilter === key} className={activeFilter === key ? "is-active" : ""} key={key} onClick={() => setActiveFilter(key)} type="button">
-                {label}<small>{key === "all" ? events.length : events.filter(event => event.channel === key).length}</small>
+                {label}<small>{events.filter(event => key === "all" ? event.channel !== "system" : event.channel === key).length}</small>
               </button>
             ))}
           </div>
@@ -312,7 +364,7 @@ export function buildMonitorFlowEvents(snapshot, rawInboxSignals = []) {
       title: contractTitle(item),
       detail: `${windowLabel(item.windowSec)} · ${item.mainExchange || "MULTI"} · ${directionLabel(item.direction)}`,
       value: signedVolume(value, symbol),
-      secondary: `${formatCompactUsd(item.totalNotionalUsd)} · 总量 ${formatVolume(item.displayVolumeBtc ?? item.totalVolumeBtc, symbol)}`,
+      secondary: `${formatCompactUsd(item.totalNotionalUsd)} · 总量 ${formatVolume(item.displayVolumeBtc ?? item.totalVolumeBtc, symbol)}${moduleReadingNote(snapshot, `contractEvents${symbol === "ETH" ? "Eth" : "Btc"}`)}`,
       state: ratingLabel(item),
       severity: severityKey(item.impactGrade || item.signalLevel || item.severity),
       direction: directionKey(value, item.direction),
@@ -334,7 +386,7 @@ export function buildMonitorFlowEvents(snapshot, rawInboxSignals = []) {
         title: spotTitle(item),
         detail: `${windowLabel(item.windowSec)} · ${String(item.mainExchange || "MULTI").toUpperCase()} · 主导 ${(finiteNumber(item.dominance) * 100).toFixed(0)}%`,
         value: signedVolume(value, symbol),
-        secondary: `${formatCompactUsd(item.totalNotionalUsd)} · 质量 ${Math.round(finiteNumber(item.dataQuality))}`,
+        secondary: `${formatCompactUsd(item.totalNotionalUsd)} · 质量 ${Math.round(finiteNumber(item.dataQuality))}${moduleReadingNote(snapshot, `spot${symbol === "ETH" ? "Eth" : "Btc"}`)}`,
         state: String(item.severity || "WATCH").toUpperCase(),
         severity: severityKey(item.severity),
         direction: directionKey(value, item.direction),
@@ -357,7 +409,7 @@ export function buildMonitorFlowEvents(snapshot, rawInboxSignals = []) {
       title: `${snapshot?.orderflow?.interval || "1h"} 主动买卖差 ${delta >= 0 ? "偏买" : "偏卖"}`,
       detail: `成交 ${formatVolume(candle.volumeBase, "BTC")} · ${candle.tradeCount.toLocaleString("zh-CN")} 笔`,
       value: signedVolume(delta, "BTC"),
-      secondary: `Delta ${signedPercent(candle.deltaPct)}`,
+      secondary: `Delta ${signedPercent(candle.deltaPct)}${moduleReadingNote(snapshot, "orderflow")}`,
       state: Math.abs(delta) >= 1_000 ? "EXTREME" : Math.abs(delta) >= 200 ? "WATCH" : "NORMAL",
       severity: Math.abs(delta) >= 1_000 ? "critical" : Math.abs(delta) >= 200 ? "high" : "info",
       direction: directionKey(delta),
@@ -376,7 +428,7 @@ export function buildMonitorFlowEvents(snapshot, rawInboxSignals = []) {
         title: candle.tofAlert ? "订单流异常达到 TOF 阈值" : "VPIN 流量失衡异常",
         detail: candle.tofReasons?.length ? candle.tofReasons.slice(0, 2).join(" · ") : `VPIN 百分位 ${formatPercentile(candle.vpinPercentile)}`,
         value: candle.tofAlert ? formatVolume(candle.tofVolumeBtc, "BTC") : vpinValue,
-        secondary: `z ${formatNumber(candle.vpinZscore, 2)}`,
+        secondary: `z ${formatNumber(candle.vpinZscore, 2)}${moduleReadingNote(snapshot, "orderflow")}`,
         state: candle.vpinExtreme ? "EXTREME" : "ALERT",
         severity: candle.vpinExtreme || String(candle.tofSeverity).toLowerCase() === "critical" ? "critical" : "high",
         direction: "neutral",
@@ -389,7 +441,6 @@ export function buildMonitorFlowEvents(snapshot, rawInboxSignals = []) {
   (Array.isArray(rawInboxSignals) ? rawInboxSignals : [])
     .map((signal, index) => ({ signal, ts: signalTimestamp(signal, index) }))
     .filter(({ ts }) => ts >= Date.now() - 24 * 60 * 60 * 1_000)
-    .slice(0, 24)
     .forEach(({ signal, ts }, index) => {
     const symbol = baseSymbol(signal.symbol);
     items.push({
@@ -428,7 +479,7 @@ export function buildMonitorFlowEvents(snapshot, rawInboxSignals = []) {
         title: readableToken(log.kind),
         detail: log.message,
         value: log.level.toUpperCase(),
-        secondary: log.candidateId ? `ID ${String(log.candidateId).slice(-10)}` : "运行日志",
+        secondary: `${log.candidateId ? `ID ${String(log.candidateId).slice(-10)}` : "运行日志"}${moduleReadingNote(snapshot, "scanLogs")}`,
         state: log.level === "error" ? "ACTION" : "CHECK",
         severity: log.level === "error" ? "critical" : "high",
         direction: "neutral",
@@ -448,7 +499,7 @@ export function buildMonitorFlowEvents(snapshot, rawInboxSignals = []) {
       title: "市场数据链路心跳",
       detail: quality.operatorWarning || `事件总线 ${String(quality.status || "unknown").toUpperCase()}`,
       value: String(quality.status || "UNKNOWN").toUpperCase(),
-      secondary: `${finiteNumber(quality.recentLaggedEvents)} recent lag`,
+      secondary: `${consumerLagSummary(quality)}${moduleReadingNote(snapshot, "system")}`,
       state: String(quality.status || "CHECK").toUpperCase(),
       severity: quality.status === "healthy" ? "info" : "high",
       direction: "neutral",
@@ -467,8 +518,8 @@ export function buildMonitorFlowEvents(snapshot, rawInboxSignals = []) {
 }
 
 function buildBtcPulse(snapshot) {
-  const contract = snapshot?.contract?.BTC?.error || snapshot?.contract?.BTC?.summary?.enabled === false ? null : snapshot?.contract?.BTC?.summary;
-  const spot = snapshot?.spot?.BTC?.error || snapshot?.spot?.BTC?.summary?.enabled === false ? null : snapshot?.spot?.BTC?.summary;
+  const contract = (snapshot?.contract?.BTC?.error && !moduleReadingNote(snapshot, "contractBtc")) || snapshot?.contract?.BTC?.summary?.enabled === false ? null : snapshot?.contract?.BTC?.summary;
+  const spot = (snapshot?.spot?.BTC?.error && !moduleReadingNote(snapshot, "spotBtc")) || snapshot?.spot?.BTC?.summary?.enabled === false ? null : snapshot?.spot?.BTC?.summary;
   const candle = latestFlowCandle(snapshot?.orderflow?.candles);
   const contractNet = availableNumber(contract?.trend60s?.netVolumeBtc);
   const spotNet = availableNumber(spot?.trend60s?.netVolumeBase);
@@ -477,14 +528,27 @@ function buildBtcPulse(snapshot) {
   const delta = hasFlow ? availableNumber(candle?.deltaBase) : null;
   const vpin = hasFlow ? availableNumber(candle?.vpin) : null;
   const tofVolume = hasFlow ? availableNumber(candle?.tofVolumeBtc) : null;
-  return [
+  const pulse = [
     { label: "合约净流 60S", value: contractNet === null ? "等待数据" : signedVolume(contractNet, "BTC"), detail: contractNet === null ? "合约成交证据未接入" : directionLabel(contractNet === 0 ? contract?.latestDirection : contractNet > 0 ? "buy" : "sell"), tone: valueTone(contractNet) },
     { label: "现货净流 60S", value: spotNet === null ? "等待数据" : signedVolume(spotNet, "BTC"), detail: spotDominance === null ? "等待现货确认" : `主导 ${(spotDominance * 100).toFixed(0)}%`, tone: valueTone(spotNet) },
-    { label: "1H DELTA", value: delta === null ? "等待数据" : signedVolume(delta, "BTC"), detail: delta === null ? "缺少主动买卖量" : signedPercent(candle.deltaPct), tone: valueTone(delta) },
+    { label: "1H DELTA", value: delta === null ? "等待数据" : signedVolume(delta, "BTC"), detail: delta === null ? "缺少主动买卖量" : `自然小时 · ${candle.closed ? "已闭合" : "形成中"} · ${signedPercent(candle.deltaPct)}`, tone: valueTone(delta) },
     { label: "VPIN", value: vpin === null ? "等待基线" : vpin.toFixed(3), detail: vpin === null ? "尚无有效读数" : candle?.vpinExtreme ? "EXTREME" : candle?.vpinHigh ? "HIGH" : candle?.vpinSpike ? "SPIKE" : "NORMAL", tone: vpin === null ? "neutral" : candle?.vpinHigh || candle?.vpinExtreme ? "warn" : "ok" },
     { label: "TOF", value: tofVolume === null ? "等待数据" : candle?.tofAlert ? "ALERT" : "NORMAL", detail: tofVolume === null ? "尚无有效订单流" : tofVolume === 0 ? "尚无异常桶" : formatVolume(tofVolume, "BTC"), tone: tofVolume === null ? "neutral" : candle?.tofAlert ? "warn" : "ok" },
     { label: "综合质量", value: `${Math.round(finiteNumber(contract?.overallDataQuality)) || "—"}`, detail: `${contract?.activeExchangeCount || 0} 个合约源`, tone: finiteNumber(contract?.overallDataQuality) >= 70 ? "ok" : "warn" },
   ];
+  return pulse.map((item, index) => {
+    const module = index === 0 || index === 5 ? "contractBtc" : index === 1 ? "spotBtc" : "orderflow";
+    const note = moduleReadingNote(snapshot, module);
+    return note ? { ...item, detail: `${item.detail}${note}`, tone: "neutral" } : item;
+  });
+}
+
+function consumerLagSummary(quality) {
+  const count = quality?.historicalLaggedEvents;
+  if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) {
+    return "累计跳过计数不可用";
+  }
+  return `消费者累计跳过计数 ${count} · 可能重复，不代表成交完整`;
 }
 
 function availableNumber(value) {
@@ -494,6 +558,8 @@ function availableNumber(value) {
 }
 
 function buildMonitorHealth(snapshot, events, context) {
+  const systemNote = moduleReadingNote(snapshot, "system");
+  const spotNote = moduleReadingNote(snapshot, "spotBtc");
   const venues = Object.values(snapshot?.system?.venues || {});
   const enabledVenues = venues.filter(venue => venue?.enabled);
   const activePerp = enabledVenues.filter(venue => venue?.tradeActive || venue?.status === "connected").length;
@@ -515,17 +581,17 @@ function buildMonitorHealth(snapshot, events, context) {
   return {
     activeLinks,
     totalLinks: totalLinks || activeLinks,
-    linkDetail: totalLinks ? `${activePerp} 合约 · ${activeSpot} 现货` : "等待状态快照",
-    linkTone: activeLinks > 0 && activeLinks === totalLinks ? "ok" : activeLinks > 0 ? "warn" : "bad",
+    linkDetail: `${totalLinks ? `${activePerp} 合约 · ${activeSpot} 现货` : "等待状态快照"}${systemNote ? ` · 合约链路${systemNote}` : ""}${spotNote ? ` · 现货链路${spotNote}` : ""}`,
+    linkTone: systemNote || spotNote ? "neutral" : activeLinks > 0 && activeLinks === totalLinks ? "ok" : activeLinks > 0 ? "warn" : "bad",
     latencyLabel: lagMs === null ? "—" : lagMs < 1_000 ? `${Math.round(lagMs)} ms` : `${(lagMs / 1_000).toFixed(1)} s`,
-    qualityLabel: qualityStatus === "unknown" ? "质量待确认" : `数据质量 ${qualityStatus.toUpperCase()}`,
-    qualityTone: qualityStatus === "healthy" ? "ok" : qualityStatus === "unknown" ? "neutral" : "warn",
+    qualityLabel: `${qualityStatus === "unknown" ? "质量待确认" : `数据质量 ${qualityStatus.toUpperCase()}`}${systemNote}`,
+    qualityTone: systemNote ? "neutral" : qualityStatus === "healthy" ? "ok" : qualityStatus === "unknown" ? "neutral" : "warn",
     events1h: recentEvents.length,
     alerts1h,
     discordDetail: `${context.discordConnected ? "通道已配置" : "各通道独立门控"} · WS ${String(context.wsStatus).toUpperCase()}`,
-    storageLabel: String(storage?.status || (storage?.enabled ? "READY" : "CHECK")).toUpperCase(),
-    storageDetail: storage?.lastWriteTs ? `写入 ${formatRelativeTime(epochMs(storage.lastWriteTs))}` : storage?.enabled ? "等待首次写入" : "状态待确认",
-    storageTone: storage?.enabled && !storage?.lastError ? "ok" : "warn",
+    storageLabel: `${String(storage?.status || (storage?.enabled ? "READY" : "CHECK")).toUpperCase()}${systemNote}`,
+    storageDetail: `${storage?.lastWriteTs ? `写入 ${formatRelativeTime(epochMs(storage.lastWriteTs))}` : storage?.enabled ? "等待首次写入" : "状态待确认"}${systemNote}`,
+    storageTone: systemNote ? "neutral" : storage?.enabled && !storage?.lastError ? "ok" : "warn",
     runtimeKnown,
   };
 }

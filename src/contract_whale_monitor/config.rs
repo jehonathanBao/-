@@ -44,6 +44,7 @@ static GLOBAL_CONFIG: OnceLock<RwLock<ContractWhaleRuntimeConfig>> = OnceLock::n
 
 #[derive(Debug, Clone)]
 pub struct ContractWhaleRuntimeConfig {
+    pub event_tape_visibility: ContractWhaleEventTapeVisibilityConfig,
     pub exchanges: ContractWhaleExchangeConfig,
     pub scoring: ContractWhaleScoringConfig,
     pub classification: ContractWhaleClassificationConfig,
@@ -62,6 +63,41 @@ pub struct ContractWhaleRuntimeConfig {
     pub impact_grade_v3: ContractWhaleImpactGradeConfig,
     pub impact_v4_1: ContractWhaleImpactV4Config,
     pub impact_v4_2: ContractWhaleImpactV4HybridConfig,
+}
+
+#[derive(Debug, Clone)]
+pub struct ContractWhaleEventTapeVisibilityConfig {
+    pub eth_min_unique_turnover_usd: f64,
+    pub eth_min_robust_percentile: f64,
+}
+
+impl Default for ContractWhaleEventTapeVisibilityConfig {
+    fn default() -> Self {
+        Self { eth_min_unique_turnover_usd: 40_000_000.0, eth_min_robust_percentile: 95.0 }
+    }
+}
+
+impl ContractWhaleEventTapeVisibilityConfig {
+    pub fn valid(&self) -> bool {
+        self.eth_min_unique_turnover_usd.is_finite() && self.eth_min_unique_turnover_usd > 0.0
+            && self.eth_min_robust_percentile.is_finite()
+            && (0.0..=100.0).contains(&self.eth_min_robust_percentile)
+    }
+}
+
+fn load_event_tape_visibility(settings: &::config::Config) -> ContractWhaleEventTapeVisibilityConfig {
+    let defaults = ContractWhaleEventTapeVisibilityConfig::default();
+    let read = |key: &str, default: f64| match settings.get_float(key) {
+        Ok(value) => value,
+        Err(::config::ConfigError::NotFound(_)) => default,
+        Err(_) => panic!("invalid contract whale event tape visibility configuration"),
+    };
+    let policy = ContractWhaleEventTapeVisibilityConfig {
+        eth_min_unique_turnover_usd: read("contract_whale_monitor.event_tape_visibility.eth_min_unique_turnover_usd", defaults.eth_min_unique_turnover_usd),
+        eth_min_robust_percentile: read("contract_whale_monitor.event_tape_visibility.eth_min_robust_percentile", defaults.eth_min_robust_percentile),
+    };
+    assert!(policy.valid(), "invalid contract whale event tape visibility configuration");
+    policy
 }
 
 #[derive(Debug, Clone)]
@@ -171,6 +207,17 @@ pub struct ContractWhaleImpactGradeTierConfig {
     pub min_unique_turnover_notional_usd: Option<f64>,
 }
 
+/// Independent absolute materiality floors. Relative anomaly and evidence
+/// requirements remain in the shared tiers and symbol/window baselines.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContractWhaleMaterialityConfig {
+    pub b_min_event_notional_usd: f64,
+    pub a_min_event_notional_usd: f64,
+    pub s_min_live_liquidation_notional_usd: f64,
+    pub s_min_unique_turnover_notional_usd: f64,
+}
+
 #[derive(Debug, Clone)]
 pub struct ContractWhaleImpactGradeConfig {
     pub enabled: bool,
@@ -183,9 +230,57 @@ pub struct ContractWhaleImpactGradeConfig {
     pub s: ContractWhaleImpactGradeTierConfig,
     pub a: ContractWhaleImpactGradeTierConfig,
     pub b: ContractWhaleImpactGradeTierConfig,
+    pub symbol_materiality: BTreeMap<String, ContractWhaleMaterialityConfig>,
 }
 
 impl ContractWhaleImpactGradeConfig {
+    /// Symbols without an override retain the previous USD policy. Missing
+    /// legacy amounts stay unreachable; BTC native-unit gates are separate.
+    pub fn materiality_for_symbol(&self, symbol: &str) -> ContractWhaleMaterialityConfig {
+        self.symbol_materiality
+            .get(&symbol.trim().to_ascii_uppercase())
+            .cloned()
+            .unwrap_or(ContractWhaleMaterialityConfig {
+                b_min_event_notional_usd: self.b.min_event_notional_usd.unwrap_or(f64::INFINITY),
+                a_min_event_notional_usd: self.a.min_event_notional_usd.unwrap_or(f64::INFINITY),
+                s_min_live_liquidation_notional_usd: self
+                    .s
+                    .min_live_liquidation_notional_usd
+                    .unwrap_or(f64::INFINITY),
+                s_min_unique_turnover_notional_usd: self
+                    .s
+                    .min_unique_turnover_notional_usd
+                    .unwrap_or(f64::INFINITY),
+            })
+    }
+
+    /// A seven-day population of nonoverlapping windows, capped by the
+    /// configured short-window requirement. This is a fixed readiness policy,
+    /// never a threshold lowered to match the observations currently available.
+    pub fn baseline_min_samples_for_window(&self, window_sec: u64) -> usize {
+        if window_sec == 0 {
+            return self.baseline_min_samples;
+        }
+        self.baseline_min_samples
+            .min((7_u64 * 86_400).div_ceil(window_sec).max(2) as usize)
+    }
+
+    pub fn validate_baseline_capacity(&self, retained_days: i64) -> Result<(), String> {
+        let days = self.baseline_lookback_days.min(retained_days);
+        if days <= 0 {
+            return Err("impact baseline lookback and retention must be positive".into());
+        }
+        let seconds = (days as u64).saturating_mul(86_400);
+        for window in [5, 15, 60, 300, 900, 3600] {
+            if self.baseline_min_samples_for_window(window) as u64 > seconds / window {
+                return Err(format!(
+                    "impact baseline {window}s requirement exceeds the {days}-day retained capacity"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.grade_version.trim().is_empty() {
             return Err("impact grade version must not be empty".to_string());
@@ -283,6 +378,25 @@ impl ContractWhaleImpactGradeConfig {
         {
             return Err("impact grade S requires live hard-evidence thresholds".to_string());
         }
+        for (symbol, materiality) in &self.symbol_materiality {
+            if !matches!(symbol.as_str(), "BTC" | "ETH") {
+                return Err("impact materiality overrides support canonical BTC or ETH keys".into());
+            }
+            if [
+                materiality.b_min_event_notional_usd,
+                materiality.a_min_event_notional_usd,
+                materiality.s_min_live_liquidation_notional_usd,
+                materiality.s_min_unique_turnover_notional_usd,
+            ]
+            .iter()
+            .any(|amount| !amount.is_finite() || *amount <= 0.0)
+            {
+                return Err("impact symbol materiality amounts must be finite and positive".into());
+            }
+            if materiality.b_min_event_notional_usd >= materiality.a_min_event_notional_usd {
+                return Err("impact symbol materiality amounts must satisfy B < A".into());
+            }
+        }
         Ok(())
     }
 }
@@ -360,6 +474,17 @@ impl Default for ContractWhaleImpactGradeConfig {
             s,
             a,
             b,
+            symbol_materiality: BTreeMap::from([(
+                "ETH".to_string(),
+                ContractWhaleMaterialityConfig {
+                    b_min_event_notional_usd: 40_000_000.0,
+                    a_min_event_notional_usd: 120_000_000.0,
+                    // Observed liquidation tails do not justify lowering
+                    // this independently configured safety floor yet.
+                    s_min_live_liquidation_notional_usd: 250_000_000.0,
+                    s_min_unique_turnover_notional_usd: 800_000_000.0,
+                },
+            )]),
         }
     }
 }
@@ -807,6 +932,7 @@ impl Default for ContractWhaleRuntimeConfig {
             ContractWhaleSymbolConfig::sol_default(false),
         );
         Self {
+            event_tape_visibility: ContractWhaleEventTapeVisibilityConfig::default(),
             exchanges: ContractWhaleExchangeConfig::default(),
             scoring: ContractWhaleScoringConfig::default(),
             classification: ContractWhaleClassificationConfig::default(),
@@ -1640,6 +1766,8 @@ pub struct ContractWhaleDataQualityConfig {
 
 #[derive(Debug, Clone)]
 pub struct ContractWhaleDiscordGateConfig {
+    /// Subscribe to future visible BTC/ETH events independently of their grade.
+    pub event_tape_push_enabled: bool,
     pub impact_level_push_enabled: bool,
     pub push_impact_levels: Vec<String>,
     pub impact_level_min_data_quality: u8,
@@ -1662,6 +1790,7 @@ impl ContractWhaleDiscordGateConfig {
 impl Default for ContractWhaleDiscordGateConfig {
     fn default() -> Self {
         Self {
+            event_tape_push_enabled: false,
             impact_level_push_enabled: true,
             // B remains inbox-only; external delivery requires a major grade.
             push_impact_levels: vec!["A".to_string(), "S".to_string()],
@@ -1711,7 +1840,8 @@ pub fn load_contract_whale_runtime_config_from_settings(
     let threshold_profiles = load_threshold_profiles(settings);
     validate_threshold_profiles(&threshold_profiles)
         .expect("invalid contract whale threshold profile");
-    ContractWhaleRuntimeConfig {
+    let config = ContractWhaleRuntimeConfig {
+        event_tape_visibility: load_event_tape_visibility(settings),
         exchanges: load_exchange_config(settings),
         scoring,
         classification: load_classification_config(settings),
@@ -1730,7 +1860,13 @@ pub fn load_contract_whale_runtime_config_from_settings(
         impact_grade_v3: load_impact_grade_config(settings),
         impact_v4_1: load_impact_v4_config(settings),
         impact_v4_2: load_impact_v4_hybrid_config(settings),
+    };
+    if config.impact_grade_v3.enabled {
+        config.impact_grade_v3
+            .validate_baseline_capacity(config.retention.flow_1s_days)
+            .expect("unreachable contract impact baseline configuration");
     }
+    config
 }
 
 fn load_impact_v4_config(settings: &::config::Config) -> ContractWhaleImpactV4Config {
@@ -1855,6 +1991,26 @@ fn load_impact_grade_config(settings: &::config::Config) -> ContractWhaleImpactG
     config.b = load_impact_grade_tier(settings, "b", &defaults.b);
     config.a = load_impact_grade_tier(settings, "a", &defaults.a);
     config.s = load_impact_grade_tier(settings, "s", &defaults.s);
+    match settings.get::<BTreeMap<String, ContractWhaleMaterialityConfig>>(
+        "contract_whale_monitor.impact_grade_v3.symbol_materiality",
+    ) {
+        Ok(overrides) => {
+            // The config crate already merges case-only key differences.
+            // Reject collisions still observable after loading, such as
+            // quoted keys that differ only by surrounding whitespace.
+            let mut seen = BTreeSet::new();
+            for (symbol, materiality) in overrides {
+                let symbol = symbol.trim().to_ascii_uppercase();
+                assert!(
+                    seen.insert(symbol.clone()),
+                    "duplicate normalized contract impact materiality symbol"
+                );
+                config.symbol_materiality.insert(symbol, materiality);
+            }
+        }
+        Err(::config::ConfigError::NotFound(_)) => {}
+        Err(_) => panic!("invalid contract impact symbol materiality configuration"),
+    }
     config
         .validate()
         .expect("invalid contract impact grade configuration");
@@ -2559,6 +2715,12 @@ fn load_data_quality_config(settings: &::config::Config) -> ContractWhaleDataQua
 fn load_discord_gate_config(settings: &::config::Config) -> ContractWhaleDiscordGateConfig {
     let defaults = ContractWhaleDiscordGateConfig::default();
     ContractWhaleDiscordGateConfig {
+        event_tape_push_enabled: bool_setting(
+            settings,
+            "CONTRACT_WHALE_DISCORD_EVENT_TAPE_ENABLED",
+            "contract_whale_monitor.discord.event_tape_push_enabled",
+            defaults.event_tape_push_enabled,
+        ),
         impact_level_push_enabled: bool_setting(
             settings,
             "CONTRACT_WHALE_IMPACT_LEVEL_PUSH_ENABLED",

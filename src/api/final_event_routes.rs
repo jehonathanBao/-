@@ -5,7 +5,7 @@ use axum::{
 };
 
 use crate::{
-    api::contract_event_routes::decorate_v3_final_events,
+    api::contract_event_routes::{decorate_v3_final_events, FinalEventStoreWire},
     api::contract_whale_routes::{
         build_contract_whale_history_response_with_clock, decorate_contract_whale_oi_contexts,
         parse_history_query, ContractWhaleQuery,
@@ -21,20 +21,20 @@ type ApiJsonResult<T = serde_json::Value> = Result<Json<T>, (StatusCode, Json<se
 pub async fn final_events_route(
     State(state): State<AppState>,
     Query(query): Query<ContractWhaleQuery>,
-) -> ApiJsonResult<crate::core_event::final_store::final_event_store::FinalEventStoreResponse> {
+) -> ApiJsonResult<FinalEventStoreWire<crate::core_event::final_store::final_event_store::FinalEventStoreResponse>> {
     let response = final_event_response_for_query(state, query)?;
-    Ok(Json(response))
+    Ok(Json(FinalEventStoreWire(response)))
 }
 
 pub async fn final_event_by_id_route(
     State(state): State<AppState>,
     Path(event_id): Path<String>,
     Query(query): Query<ContractWhaleQuery>,
-) -> ApiJsonResult<crate::core_event::final_store::final_event_store::FinalEventStoreResponse> {
+) -> ApiJsonResult<FinalEventStoreWire<crate::core_event::final_store::final_event_store::FinalEventStoreResponse>> {
     let mut response = final_event_response_for_query(state, query)?;
     response.items.retain(|event| event.event_id == event_id);
     response.count = response.items.len();
-    Ok(Json(response))
+    Ok(Json(FinalEventStoreWire(response)))
 }
 
 fn final_event_response_for_query(
@@ -47,8 +47,8 @@ fn final_event_response_for_query(
     let mut history_query = parse_history_query(&query)?;
     let runtime_config = contract_whale_runtime_config();
     if runtime_config.impact_grade_v3.enabled && history_query.impact_level.is_some() {
-        history_query.impact_grade_version =
-            Some(runtime_config.impact_grade_v3.grade_version.clone());
+        history_query.impact_grade_version = Some(crate::contract_whale_monitor::volume_grade::canonical_grade_version(
+            history_query.symbol.as_deref().unwrap_or(""), &runtime_config.impact_grade_v3.grade_version));
     }
     let symbol_for_filter = history_query.symbol.as_deref().unwrap_or("all").to_string();
     let config = state.config().contract_whale_monitor;

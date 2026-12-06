@@ -1,0 +1,31 @@
+[Unit]
+Description=BTC trader context forward research (no trading or notification)
+After=docker.service
+ConditionPathExists=/opt/toxic-order-monitor-rs/data/btc-toxic-flow.sqlite
+
+[Service]
+Type=simple
+User=999
+Group=999
+WorkingDirectory=/opt/toxic-order-monitor-rs
+ExecStart=/usr/bin/python3 -u /opt/toxic-order-monitor-rs/scripts/behavior_trader_context.py worker --db /opt/toxic-order-monitor-rs/data/btc-toxic-flow.sqlite
+Restart=on-failure
+RestartSec=7
+Nice=10
+CPUQuota=100%
+MemoryMax=256M
+IOWeight=10
+UMask=0022
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateNetwork=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/toxic-order-monitor-rs/data
+InaccessiblePaths=-/opt/toxic-order-monitor-rs/.runtime -/opt/toxic-order-monitor-rs/config -/opt/toxic-order-monitor-rs/deploy -/opt/toxic-order-monitor-rs/.env
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

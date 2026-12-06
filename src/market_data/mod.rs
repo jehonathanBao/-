@@ -1,5 +1,8 @@
 pub mod book_state;
+pub mod btc_desk;
+pub mod desk_stream;
 pub mod event_bus;
+pub mod execution_stream;
 pub mod flow_window_service;
 pub mod price_index;
 pub mod quality;

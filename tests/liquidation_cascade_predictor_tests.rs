@@ -4,6 +4,17 @@ use btc_toxic_flow_monitor_rs::liquidation_cascade_predictor::{
 };
 
 #[test]
+fn absent_baselines_are_unknown_even_for_a_default_input() {
+    let input = LcpInput::default();
+    let cascade = analyze_liquidation_cascade(&input);
+    let gap = liquidity_gap_from_input(&input);
+    assert_eq!(cascade.status, CascadeStatus::Unknown);
+    assert_eq!(cascade.components.liquidity_gap, None);
+    assert_eq!(cascade.feature_basis.volume_spike, "unavailable");
+    assert_eq!(gap.below_price, None);
+}
+
+#[test]
 fn downside_long_liquidation_cluster_with_void_warns_cascade() {
     let output = analyze_liquidation_cascade(&LcpInput {
         symbol: "BTC".to_string(),
@@ -16,6 +27,8 @@ fn downside_long_liquidation_cluster_with_void_warns_cascade() {
         sell_volume_spike: 0.82,
         liquidity_gap_below: 0.76,
         liquidation_spike: 0.30,
+        volume_spike_available: true,
+        liquidity_gap_available: true,
         ..LcpInput::default()
     });
 
@@ -43,6 +56,8 @@ fn upside_short_cluster_with_buy_trigger_produces_squeeze_bias() {
         buy_volume_spike: 0.78,
         liquidity_gap_above: 0.71,
         liquidation_spike: 0.10,
+        volume_spike_available: true,
+        liquidity_gap_available: true,
         ..LcpInput::default()
     });
 
@@ -68,6 +83,8 @@ fn low_density_and_no_gap_stays_calm() {
         sell_volume_spike: 0.46,
         liquidity_gap_above: 0.05,
         liquidity_gap_below: 0.04,
+        volume_spike_available: true,
+        liquidity_gap_available: true,
         ..LcpInput::default()
     });
 
@@ -83,11 +100,12 @@ fn liquidity_gap_facade_exposes_above_and_below_voids() {
         symbol: "BTC".to_string(),
         liquidity_gap_below: 0.74,
         liquidity_gap_above: 0.20,
+        liquidity_gap_available: true,
         ..LcpInput::default()
     });
 
     assert_eq!(output.dominant_gap, CascadeDirection::Down);
-    assert_eq!(output.below_price, 0.74);
+    assert_eq!(output.below_price, Some(0.74));
     assert!(output.signals.contains(&"LIQUIDITY_VOID_BELOW".to_string()));
     assert!(output.read_only);
     assert!(!output.runtime_modified);

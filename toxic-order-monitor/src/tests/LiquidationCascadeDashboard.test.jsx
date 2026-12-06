@@ -20,6 +20,15 @@ vi.mock("../api/liquidationCascade.js", () => ({
 }));
 
 describe("LiquidationCascadeDashboard unavailable state", () => {
+  it("labels partial pressure as uncalibrated and observed withdrawal as a proxy", async () => {
+    mockRequestsBySymbol({ BTCUSDT: Promise.resolve() });
+    fetchLiquidationCascade.mockResolvedValue(readyResult({ symbol: "BTC", cascadePressureScore: 0.31, status: "UNKNOWN", direction: "NEUTRAL", featureBasis: { volumeSpike: "unavailable", liquidityGap: "unavailable", depthWithdrawal: "observed_withdrawal" }, forecastSupported: false, components: { liquidityGap: null }, estimatedMove: null, timeWindow: null }));
+    fetchLiquidationLiquidityGap.mockResolvedValue(readyResult({ symbol: "BTC", belowPrice: null, abovePrice: null, bidDepthWithdrawal: 0.4, askDepthWithdrawal: null, dominantGap: "NEUTRAL" }));
+    render(<LiquidationCascadeDashboard />);
+    expect(await screen.findByText(/未校准的局部压力/)).toBeInTheDocument();
+    expect(screen.getByText(/观察到的买盘深度撤出/)).toBeInTheDocument();
+    expect(screen.queryByText(/预估波动/)).not.toBeInTheDocument();
+  });
   beforeEach(() => {
     for (const request of allRequests()) {
       request.mockReset();

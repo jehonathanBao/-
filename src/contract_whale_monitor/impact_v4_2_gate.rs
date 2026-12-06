@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -15,14 +16,17 @@ use super::{
     impact_forecast::{
         event_id, independent_calibration_outcomes, valid_calibration_outcome,
         ContractWhaleHorizonOutcome, ContractWhaleMultiHorizonImpactForecast,
-        CONTRACT_WHALE_IMPACT_FORECAST_VERSION,
+        CONTRACT_WHALE_IMPACT_FORECAST_VERSION, OUTCOME_AVAILABILITY_POLICY,
+        REFERENCE_AVAILABILITY_POLICY,
     },
-    impact_v4_2::{effective_sample_size, CONTRACT_WHALE_IMPACT_FORECAST_V4_2_VERSION},
+    impact_v4_2::{
+        effective_sample_size, weighted_quantile, CONTRACT_WHALE_IMPACT_FORECAST_V4_2_VERSION,
+    },
     types::ContractWhaleSignal,
 };
 use crate::storage::{contract_whale_repo::ContractWhaleRepo, SqliteStore};
 
-pub const GATE_VERSION: &str = "cwm_v4_2_auto_gate_v2";
+pub const GATE_VERSION: &str = "cwm_v4_2_auto_gate_v6_reference_cutoff";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -60,9 +64,18 @@ pub struct GateDecision {
     pub unique_episode_count: usize,
     pub accuracy: f64,
     pub coverage: f64,
+    #[serde(default)]
+    pub transaction_cost_bps: Option<f64>,
+    #[serde(default)]
+    pub net_mean_bps: Option<f64>,
+    #[serde(default)]
+    pub net_median_bps: Option<f64>,
+    #[serde(default)]
+    pub net_edge_basis: String,
 }
 
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 #[serde(rename_all = "camelCase")]
 pub struct GateCohortStatus {
     pub cohort_key: String,
@@ -80,6 +93,10 @@ pub struct GateCohortStatus {
     pub last_evaluated_at_ms: i64,
     pub opened_at_ms: Option<i64>,
     pub reason: String,
+    pub transaction_cost_bps: Option<f64>,
+    pub net_mean_bps: Option<f64>,
+    pub net_median_bps: Option<f64>,
+    pub net_edge_basis: String,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -133,6 +150,8 @@ fn gate_outcomes(
             "SELECT f.episode_id FROM contract_whale_impact_forecasts f
               WHERE f.symbol = ?1 AND f.event_ts <= ?2 AND f.event_ts < ?3
                 AND f.forecast_version IN (?4, ?5)
+                AND json_extract(f.payload_json, '$.outcomeAvailabilityPolicy') = ?10
+                AND json_extract(f.payload_json, '$.referenceAvailabilityPolicy') = ?11
                 AND lower(json_extract(f.payload_json, '$.direction')) = lower(?6)
                 AND f.episode_id != ?7 AND f.event_id != ?8 AND trim(f.episode_id) != ''
                 AND EXISTS (SELECT 1 FROM json_each(f.payload_json, '$.horizons') h
@@ -151,7 +170,9 @@ fn gate_outcomes(
                     forecast.direction,
                     forecast.episode_id,
                     forecast.event_id,
-                    horizon_sec as i64
+                    horizon_sec as i64,
+                    OUTCOME_AVAILABILITY_POLICY,
+                    REFERENCE_AVAILABILITY_POLICY
                 ],
                 |row| row.get::<_, String>(0),
             )?
@@ -202,6 +223,10 @@ fn calculate(
     let mut weights = Vec::new();
     let mut wins = 0.0;
     let mut quality = 0.0;
+    let cost = forecast.transaction_cost_bps;
+    let valid_cost = cost.is_finite() && cost >= 0.0;
+    let mut weighted_net = Vec::new();
+    let mut invalid_net = false;
     let priors = independent_calibration_outcomes(evidence.outcomes.iter().filter(|item| {
         item.horizon_sec == horizon_sec
             && evidence.expected_episodes.contains(&item.episode_id)
@@ -227,6 +252,14 @@ fn calculate(
         };
         weights.push(weight);
         let markout = outcome.signed_markout_bps.unwrap_or(0.0);
+        if valid_cost {
+            let net = markout - cost;
+            if net.is_finite() {
+                weighted_net.push((net, weight));
+            } else {
+                invalid_net = true;
+            }
+        }
         if aligned_success(&forecast.direction, markout) {
             wins += weight;
         }
@@ -251,17 +284,37 @@ fn calculate(
     } else {
         raw as f64 / expected as f64
     };
+    let net_mean = if valid_cost && !invalid_net && total_weight > 0.0 {
+        let sum = weighted_net
+            .iter()
+            .map(|(net, weight)| net * weight)
+            .sum::<f64>();
+        (sum / total_weight)
+            .is_finite()
+            .then_some(sum / total_weight)
+    } else {
+        None
+    };
+    let net_median = if valid_cost && !invalid_net && weighted_net.len() == raw {
+        weighted_quantile(&weighted_net, 0.50)
+    } else {
+        None
+    };
+    let positive_net_edge =
+        net_mean.is_some_and(|value| value > 0.0) && net_median.is_some_and(|value| value > 0.0);
     let canary_pass = raw >= config.auto_gate_min_canary_samples
         && effective >= config.auto_gate_min_canary_effective_samples
         && accuracy >= config.auto_gate_min_accuracy - 0.03
         && coverage >= 0.85
-        && quality_mean >= 70.0;
+        && quality_mean >= 70.0
+        && positive_net_edge;
     let open_pass = raw >= config.auto_gate_min_open_samples
         && effective >= config.auto_gate_min_open_effective_samples
         && unique >= config.auto_gate_min_open_samples.saturating_sub(50)
         && accuracy >= config.auto_gate_min_accuracy
         && coverage >= config.auto_gate_min_coverage
-        && quality_mean >= 75.0;
+        && quality_mean >= 75.0
+        && positive_net_edge;
     let (state, allowed, reason) = if !config.auto_gate_enabled {
         (GateState::ForcedClosed, false, "auto_gate_disabled")
     } else if config.shadow_mode || !config.external_directional_alerts_enabled {
@@ -274,11 +327,25 @@ fn calculate(
         // These are explicit emergency controls. Normal operation starts
         // armed and reaches OPEN from sample evidence alone.
         (GateState::ForcedClosed, false, "operator_emergency_close")
+    } else if !valid_cost {
+        (
+            GateState::ForcedClosed,
+            false,
+            "invalid_transaction_cost_bps",
+        )
+    } else if invalid_net || (raw > 0 && net_mean.is_none()) {
+        (GateState::ForcedClosed, false, "invalid_net_edge")
     } else if expected == 0 {
         (
             GateState::ShadowCollecting,
             false,
             "expected_candidates_unavailable",
+        )
+    } else if raw == expected && raw > 0 && !positive_net_edge {
+        (
+            GateState::ShadowCollecting,
+            false,
+            "net_edge_not_established",
         )
     } else if open_pass {
         (GateState::Open, true, "open_thresholds_passed")
@@ -311,6 +378,10 @@ fn calculate(
         last_evaluated_at_ms: now,
         opened_at_ms: (state == GateState::Open).then_some(now),
         reason: reason.to_string(),
+        transaction_cost_bps: valid_cost.then_some(cost),
+        net_mean_bps: net_mean,
+        net_median_bps: net_median,
+        net_edge_basis: "observed_signed_markout_minus_declared_cost_bps".to_string(),
     };
     (
         GateDecision {
@@ -323,14 +394,22 @@ fn calculate(
             unique_episode_count: unique,
             accuracy,
             coverage,
+            transaction_cost_bps: valid_cost.then_some(cost),
+            net_mean_bps: net_mean,
+            net_median_bps: net_median,
+            net_edge_basis: "observed_signed_markout_minus_declared_cost_bps".to_string(),
         },
         status,
     )
 }
 
-fn persist_status(store: &SqliteStore, status: &GateCohortStatus, now: i64) -> anyhow::Result<()> {
-    store.with_write_connection(|conn| {
-        conn.execute(
+fn persist_status(
+    conn: &rusqlite::Connection,
+    status: &GateCohortStatus,
+    allowed: bool,
+    now: i64,
+) -> anyhow::Result<i64> {
+    conn.execute(
             "INSERT INTO contract_whale_v42_gate_states
              (gate_version, cohort_key, symbol, horizon, direction, state,
               raw_sample_count, effective_sample_count, unique_episode_count,
@@ -356,38 +435,89 @@ fn persist_status(store: &SqliteStore, status: &GateCohortStatus, now: i64) -> a
                 status.opened_at_ms, status.reason, now
             ],
         )?;
-        conn.execute(
-            "INSERT INTO contract_whale_v42_gate_evaluations
+    conn.execute(
+        "INSERT INTO contract_whale_v42_gate_evaluations
              (gate_version, cohort_key, evaluated_at_ms, state, allowed,
               reason, raw_sample_count, effective_sample_count, accuracy, coverage, payload_json)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-            rusqlite::params![
-                GATE_VERSION, status.cohort_key, now, status.state,
-                status.state == GateState::Open.as_str(), status.reason,
-                status.raw_sample_count as i64, status.effective_sample_count,
-                status.accuracy, status.coverage, serde_json::to_string(status)?
-            ],
-        )?;
-        Ok(())
-    })
+        rusqlite::params![
+            GATE_VERSION,
+            status.cohort_key,
+            now,
+            status.state,
+            allowed,
+            status.reason,
+            status.raw_sample_count as i64,
+            status.effective_sample_count,
+            status.accuracy,
+            status.coverage,
+            serde_json::to_string(status)?
+        ],
+    )?;
+    Ok(conn.last_insert_rowid())
 }
 
-fn canary_slot_available(
-    store: &SqliteStore,
+#[derive(Clone, Copy)]
+enum BudgetReservation {
+    New,
+    Reused,
+    Exhausted,
+    Expired,
+    InvalidEvent,
+}
+
+fn reserve_selected_budget(
+    conn: &rusqlite::Connection,
+    event_id: &str,
+    cohort_key: &str,
     config: &super::config::ContractWhaleImpactV4HybridConfig,
     now: i64,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<BudgetReservation> {
+    if event_id.trim().is_empty() {
+        return Ok(BudgetReservation::InvalidEvent);
+    }
     let since = now.saturating_sub(86_400_000);
-    store.with_connection(|conn| {
-        let count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM contract_whale_v42_gate_evaluations
-              WHERE evaluated_at_ms >= ?1 AND evaluated_at_ms <= ?2 AND allowed = 1",
-            // A calibration namespace migration must not reset the daily cap.
-            rusqlite::params![since, now],
+    let prior: Option<i64> = conn
+        .query_row(
+            "SELECT reserved_at_ms FROM contract_whale_v42_gate_budget_reservations WHERE event_id = ?1",
+            [event_id],
             |row| row.get(0),
-        )?;
-        Ok(count < config.auto_gate_max_alerts_per_day as i64)
-    })
+        )
+        .optional()?;
+    if let Some(reserved_at) = prior {
+        return Ok(if reserved_at >= since && reserved_at <= now {
+            BudgetReservation::Reused
+        } else {
+            BudgetReservation::Expired
+        });
+    }
+    // Rows written before the reservation ledger have no event key. Count
+    // every such allowance conservatively; linked evaluations are counted by
+    // their reservation once, even after a future namespace change.
+    let legacy_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM contract_whale_v42_gate_evaluations e
+         WHERE e.evaluated_at_ms >= ?1 AND e.evaluated_at_ms <= ?2 AND e.allowed = 1
+           AND NOT EXISTS (SELECT 1 FROM contract_whale_v42_gate_budget_reservations r
+                           WHERE r.selected_evaluation_id = e.id)",
+        rusqlite::params![since, now],
+        |row| row.get(0),
+    )?;
+    let reserved_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM contract_whale_v42_gate_budget_reservations
+         WHERE reserved_at_ms >= ?1 AND reserved_at_ms <= ?2",
+        rusqlite::params![since, now],
+        |row| row.get(0),
+    )?;
+    let limit = i64::try_from(config.auto_gate_max_alerts_per_day).unwrap_or(i64::MAX);
+    if legacy_count.saturating_add(reserved_count) >= limit {
+        return Ok(BudgetReservation::Exhausted);
+    }
+    conn.execute(
+        "INSERT INTO contract_whale_v42_gate_budget_reservations
+         (event_id, gate_version, cohort_key, reserved_at_ms) VALUES (?1, ?2, ?3, ?4)",
+        rusqlite::params![event_id, GATE_VERSION, cohort_key, now],
+    )?;
+    Ok(BudgetReservation::New)
 }
 
 fn deterministic_canary_slot(event_id: &str) -> bool {
@@ -416,6 +546,24 @@ pub fn evaluate_forecast_gate(
             ..Default::default()
         });
     }
+    if forecast.outcome_availability_policy != OUTCOME_AVAILABILITY_POLICY {
+        return Ok(GateDecision {
+            allowed: false,
+            state: GateState::ForcedClosed.as_str().to_string(),
+            reason: "outcome_availability_policy_ineligible".to_string(),
+            cohort_key: cohort_key(forecast, &selected.horizon),
+            ..Default::default()
+        });
+    }
+    if forecast.reference_availability_policy != REFERENCE_AVAILABILITY_POLICY {
+        return Ok(GateDecision {
+            allowed: false,
+            state: GateState::ForcedClosed.as_str().to_string(),
+            reason: "reference_availability_policy_ineligible".to_string(),
+            cohort_key: cohort_key(forecast, &selected.horizon),
+            ..Default::default()
+        });
+    }
     if !forecast.source_policy.eq_ignore_ascii_case("binance_only")
         || !forecast.binance_evidence_complete
     {
@@ -427,32 +575,97 @@ pub fn evaluate_forecast_gate(
             ..Default::default()
         });
     }
-    let mut selected_decision = None;
+    let selected_index = forecast
+        .horizons
+        .iter()
+        .position(|horizon| std::ptr::eq(horizon, selected))
+        .ok_or_else(|| anyhow::anyhow!("selected horizon gate was not evaluated"))?;
+    let mut evaluations = Vec::with_capacity(forecast.horizons.len());
     for horizon in &forecast.horizons {
         let outcomes = gate_outcomes(store, forecast, horizon.horizon_sec)?;
-        let (mut decision, status) = calculate(
+        evaluations.push(calculate(
             forecast,
             &outcomes,
             config,
             now,
             &horizon.horizon,
             horizon.horizon_sec,
-        );
-        // Canary is a real, deterministic low-rate path. It never changes
-        // the state to OPEN and is capped by the daily budget in SQLite.
-        if decision.state == GateState::Canary.as_str()
-            && deterministic_canary_slot(&forecast.event_id)
-            && canary_slot_available(store, config, now)?
-        {
-            decision.allowed = true;
-            decision.reason = "canary_sampled".to_string();
-        }
-        persist_status(store, &status, now)?;
-        if horizon.horizon == selected.horizon {
-            selected_decision = Some(decision);
-        }
+        ));
     }
-    selected_decision.ok_or_else(|| anyhow::anyhow!("selected horizon gate was not evaluated"))
+    // SQLite's immediate write lock serializes the cap check and reservation
+    // across processes. One selected event, rather than every horizon, can
+    // spend a slot. A failed persistence step rolls the reservation back.
+    store.with_write_connection(|conn| {
+        conn.execute_batch("BEGIN IMMEDIATE")?;
+        let result = (|| -> anyhow::Result<GateDecision> {
+            let (selected_decision, selected_status) = &mut evaluations[selected_index];
+            let candidate = selected_decision.state == GateState::Open.as_str()
+                || (selected_decision.state == GateState::Canary.as_str()
+                    && deterministic_canary_slot(&forecast.event_id));
+            let mut reservation = None;
+            selected_decision.allowed = false;
+            if candidate {
+                let outcome = reserve_selected_budget(
+                    conn,
+                    &forecast.event_id,
+                    &selected_decision.cohort_key,
+                    config,
+                    now,
+                )?;
+                match outcome {
+                    BudgetReservation::New | BudgetReservation::Reused => {
+                        selected_decision.allowed = true;
+                        if selected_decision.state == GateState::Canary.as_str() {
+                            selected_decision.reason = "canary_sampled".to_string();
+                        }
+                    }
+                    BudgetReservation::Exhausted => {
+                        selected_decision.state = GateState::Cooldown.as_str().to_string();
+                        selected_decision.reason = "daily_alert_budget_exhausted".to_string();
+                    }
+                    BudgetReservation::Expired => {
+                        selected_decision.state = GateState::ForcedClosed.as_str().to_string();
+                        selected_decision.reason = "budget_reservation_expired".to_string();
+                    }
+                    BudgetReservation::InvalidEvent => {
+                        selected_decision.state = GateState::ForcedClosed.as_str().to_string();
+                        selected_decision.reason = "invalid_gate_event_id".to_string();
+                    }
+                }
+                reservation = Some(outcome);
+            }
+            selected_status.state = selected_decision.state.clone();
+            selected_status.reason = selected_decision.reason.clone();
+            if selected_status.state != GateState::Open.as_str() {
+                selected_status.opened_at_ms = None;
+            }
+            for (index, (_, status)) in evaluations.iter().enumerate() {
+                let selected = index == selected_index;
+                let newly_allowed = selected && matches!(reservation, Some(BudgetReservation::New));
+                // A reused reservation is audited without another budget charge.
+                // Health reads its diagnostics from this latest evaluation.
+                let evaluation_id = persist_status(conn, status, newly_allowed, now)?;
+                if newly_allowed {
+                    conn.execute(
+                        "UPDATE contract_whale_v42_gate_budget_reservations
+                         SET selected_evaluation_id = ?2 WHERE event_id = ?1",
+                        rusqlite::params![forecast.event_id, evaluation_id],
+                    )?;
+                }
+            }
+            Ok(evaluations[selected_index].0.clone())
+        })();
+        match result {
+            Ok(decision) => {
+                conn.execute_batch("COMMIT")?;
+                Ok(decision)
+            }
+            Err(error) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                Err(error)
+            }
+        }
+    })
 }
 
 pub fn evaluate_signal_gate(
@@ -487,11 +700,17 @@ pub fn health(
         let mut stmt = conn.prepare(
             "SELECT cohort_key,symbol,horizon,direction,state,raw_sample_count,
                     effective_sample_count,unique_episode_count,accuracy,coverage,
-                    quality_mean,consecutive_passes,last_evaluated_at_ms,opened_at_ms,reason
-               FROM contract_whale_v42_gate_states WHERE gate_version = ?1
+                    quality_mean,consecutive_passes,last_evaluated_at_ms,opened_at_ms,reason,
+                    (SELECT e.payload_json FROM contract_whale_v42_gate_evaluations e
+                     WHERE e.gate_version = s.gate_version AND e.cohort_key = s.cohort_key
+                     ORDER BY e.id DESC LIMIT 1)
+               FROM contract_whale_v42_gate_states s WHERE gate_version = ?1
               ORDER BY symbol,horizon,direction",
         )?;
         let rows = stmt.query_map([GATE_VERSION], |row| {
+            let diagnostics = row
+                .get::<_, Option<String>>(15)?
+                .and_then(|payload| serde_json::from_str::<GateCohortStatus>(&payload).ok());
             Ok(GateCohortStatus {
                 cohort_key: row.get(0)?,
                 symbol: row.get(1)?,
@@ -508,6 +727,15 @@ pub fn health(
                 last_evaluated_at_ms: row.get(12)?,
                 opened_at_ms: row.get(13)?,
                 reason: row.get(14)?,
+                transaction_cost_bps: diagnostics
+                    .as_ref()
+                    .and_then(|value| value.transaction_cost_bps),
+                net_mean_bps: diagnostics.as_ref().and_then(|value| value.net_mean_bps),
+                net_median_bps: diagnostics.as_ref().and_then(|value| value.net_median_bps),
+                net_edge_basis: diagnostics
+                    .as_ref()
+                    .map(|value| value.net_edge_basis.clone())
+                    .unwrap_or_default(),
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)

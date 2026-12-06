@@ -354,6 +354,7 @@ fn sample_toxic(
 
 fn sample_vpin(spike: bool, extreme: bool) -> VpinState {
     VpinState {
+        source_times: Default::default(),
         symbol: "BTC-PERP".to_string(),
         updated_at: 1_770_000_000_000,
         metrics: VpinMetrics {

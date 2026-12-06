@@ -1,4 +1,5 @@
 pub const MIGRATIONS: &[&str] = &[
+    crate::contract_whale_monitor::behavior_evaluation::SCHEMA,
     r#"
     CREATE TABLE IF NOT EXISTS alt_contract_signals (
       signal_id TEXT PRIMARY KEY,
@@ -361,6 +362,14 @@ pub const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX IF NOT EXISTS idx_contract_whale_discord_outbox_due
       ON contract_whale_discord_outbox(status, next_attempt_at, created_at);
+    "#,
+    r#"
+    CREATE TABLE IF NOT EXISTS contract_whale_event_tape_aliases (
+      source_signal_id TEXT PRIMARY KEY,
+      delivery_signal_id TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_contract_whale_event_tape_aliases_delivery
+      ON contract_whale_event_tape_aliases(delivery_signal_id);
     "#,
     r#"
     CREATE TABLE IF NOT EXISTS contract_whale_emission_watermarks (
@@ -813,5 +822,24 @@ pub const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX IF NOT EXISTS idx_cwm_v42_gate_evaluations_cohort
       ON contract_whale_v42_gate_evaluations(cohort_key, evaluated_at_ms DESC);
+    "#,
+    // Both canonical grade display and filtering expand source aliases. Without
+    // this fourth lookup index, their OR predicate scans the entire alias table.
+    r#"
+    CREATE INDEX IF NOT EXISTS idx_contract_event_impact_aliases_source
+      ON contract_event_impact_aliases(source_event_id, grade_version);
+    "#,
+    // A selected directional event reserves at most one alert-budget unit,
+    // independently of gate namespace or the number of evaluated horizons.
+    r#"
+    CREATE TABLE IF NOT EXISTS contract_whale_v42_gate_budget_reservations (
+      event_id TEXT PRIMARY KEY,
+      gate_version TEXT NOT NULL,
+      cohort_key TEXT NOT NULL,
+      reserved_at_ms INTEGER NOT NULL,
+      selected_evaluation_id INTEGER UNIQUE
+    );
+    CREATE INDEX IF NOT EXISTS idx_cwm_v42_gate_budget_reserved_at
+      ON contract_whale_v42_gate_budget_reservations(reserved_at_ms);
     "#,
 ];

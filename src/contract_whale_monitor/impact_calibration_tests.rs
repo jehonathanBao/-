@@ -113,6 +113,39 @@ fn calibration_future_close_is_not_available_at_bucket_open() {
 }
 
 #[test]
+fn calibration_forecast_excludes_reference_received_after_event_or_with_invalid_clock() {
+    let signal = signal("reference-asof", 90_000, false);
+    let valid = reference(70_000, "index", 100.0);
+    let mut late = reference(80_000, "index", 120.0);
+    late.received_at_ms = 90_001;
+    let mut invalid = reference(85_000, "mark", 130.0);
+    invalid.received_at_ms = 0;
+    let mut backwards = reference(86_000, "mark", 140.0);
+    backwards.received_at_ms = 85_999;
+    let refs = [valid, late, invalid, backwards];
+    assert_eq!(reference_for_forecast(&signal, &refs), Some((100.0, "index".into())));
+    assert_eq!(prior_structure_levels(&refs, signal.ts), (Some(100.0), Some(100.0)));
+    let health = forecast_data_stream_health(&signal, &refs);
+    let reference_health = health.iter().find(|row| row.stream == "binance_mark_index").unwrap();
+    assert_eq!(reference_health.last_event_ts, Some(70_000));
+}
+
+#[test]
+fn calibration_forecast_does_not_use_unwitnessed_event_vwap_as_reference() {
+    let mut signal = signal("unwitnessed-vwap", 90_000, false);
+    signal.order_price_usd = Some(75_000.0);
+    assert_eq!(reference_for_forecast(&signal, &[]), None);
+    let forecast = build_forecast(&signal, &[], &[], signal.ts);
+    assert!(!forecast.reference_price_available);
+    assert_eq!(forecast.trade_plan.reference_price, None);
+    assert_eq!(forecast.trade_plan.event_vwap, None);
+    assert_eq!(forecast.trade_plan.event_high, None);
+    assert_eq!(forecast.trade_plan.event_low, None);
+    assert_eq!(forecast.trade_plan.confirmation_price, None);
+    assert_eq!(forecast.trade_plan.invalidation_price, None);
+}
+
+#[test]
 fn calibration_entry_never_uses_future_nearest_price() {
     let signal = signal("reference", 90_000, false);
     let refs = [
@@ -178,6 +211,66 @@ fn calibration_base_forecast_deduplicates_and_rejects_bad_history() {
 }
 
 #[test]
+fn calibration_forecast_provenance_is_observed_not_validated() {
+    let current = signal("provenance-current", 2_000_000, true);
+    let observed = build_forecast(
+        &current,
+        &[prior("provenance-prior", 60_000, true)],
+        &[],
+        current.ts,
+    );
+    assert_eq!(observed.prediction_source, "historical_observed");
+    assert!(!observed.production_ready);
+    let model = super::super::impact_v4_2::build_hybrid_forecast(&current, &[], &[], current.ts);
+    assert_eq!(model.prediction_source, "model_estimate");
+    assert_eq!(
+        serde_json::to_value(&model).unwrap()["probabilitySemantics"],
+        "uncalibrated_observational_estimate"
+    );
+    assert!(!model.production_ready);
+}
+
+#[test]
+fn calibration_legacy_persisted_forecast_is_relabelled_on_read() {
+    use crate::storage::{contract_whale_repo::ContractWhaleRepo, SqliteStore};
+    let path = std::env::temp_dir().join(format!("cwm-provenance-{}.sqlite", uuid::Uuid::new_v4()));
+    let store = SqliteStore::open(path.to_str().unwrap()).unwrap();
+    store.migrate().unwrap();
+    let current = signal("legacy-provenance", 2_000_000, true);
+    let legacy = build_forecast(&current, &[prior("prior", 60_000, true)], &[], current.ts);
+    store
+        .upsert_contract_whale_impact_forecasts(&[legacy.clone()])
+        .unwrap();
+    store.with_write_connection(|conn| {
+        conn.execute(
+            "UPDATE contract_whale_impact_forecasts SET payload_json = json_remove(json_set(payload_json, '$.predictionSource', 'historical_validated'), '$.probabilitySemantics') WHERE event_id = ?1 AND forecast_version = ?2",
+            [&legacy.event_id, &legacy.forecast_version],
+        )?;
+        Ok(())
+    }).unwrap();
+    let raw: String = store.with_connection(|conn| {
+        conn.query_row("SELECT payload_json FROM contract_whale_impact_forecasts WHERE event_id = ?1 AND forecast_version = ?2", [&legacy.event_id, &legacy.forecast_version], |row| row.get(0)).map_err(Into::into)
+    }).unwrap();
+    let raw: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(raw["predictionSource"], "historical_validated");
+    assert!(raw.get("probabilitySemantics").is_none());
+    drop(store);
+    let reopened = SqliteStore::open(path.to_str().unwrap()).unwrap();
+    reopened.migrate().unwrap();
+    let loaded = reopened
+        .load_contract_whale_impact_forecasts(&[&legacy.event_id], &legacy.forecast_version)
+        .unwrap();
+    let displayed = loaded.get(&legacy.event_id).unwrap();
+    assert_eq!(displayed.prediction_source, "historical_observed");
+    assert_eq!(
+        serde_json::to_value(displayed).unwrap()["probabilitySemantics"],
+        "uncalibrated_observational_estimate"
+    );
+    drop(reopened);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
 fn calibration_flow_bucket_is_only_known_after_its_second_closes() {
     let signal = signal("flow", 90_000, false);
     let bucket = ContractFlowBucket {
@@ -205,6 +298,10 @@ fn calibration_semantic_versions_do_not_reuse_corrupt_rows() {
     assert_ne!(
         super::super::impact_v4_2_gate::GATE_VERSION,
         "cwm_v4_2_auto_gate_v1"
+    );
+    assert_ne!(
+        super::super::impact_v4_2_gate::GATE_VERSION,
+        "cwm_v4_2_auto_gate_v2"
     );
 }
 
@@ -272,4 +369,18 @@ fn calibration_dense_flow_cannot_inflate_minute_coverage() {
     // The entry is not a future path slot, and the valid index suppresses VWAP.
     assert!((outcome.price_coverage - 1.0 / 15.0).abs() < 1e-9);
     assert!(outcome.mfe_bps.unwrap() < 101.0);
+}
+
+#[test]
+fn calibration_outcome_computed_after_forecast_cutoff_is_not_a_prior() {
+    let current=signal("asof-current",2_000_000,false);
+    let mut prior=prior("asof-prior",60_000,false);
+    prior.evaluated_at=current.ts;
+    let on_time=build_forecast(&current,&[prior.clone()],&[],current.ts);
+    assert_eq!(on_time.horizons[0].sample_count,1);
+    prior.evaluated_at=current.ts+1;
+    let future=build_forecast(&current,&[prior.clone()],&[],current.ts);
+    assert_eq!(future.horizons[0].sample_count,0);
+    let hybrid=super::super::impact_v4_2::build_hybrid_forecast(&current,&[prior],&[],current.ts);
+    assert_eq!(hybrid.horizons[0].sample_count,0);
 }

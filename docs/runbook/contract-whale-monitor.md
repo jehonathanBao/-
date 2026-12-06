@@ -2,6 +2,29 @@
 
 This module is read-only. It consumes public market data, writes local aggregate/history data, and sends alerts only when enabled by configuration. It never places orders, cancels orders, transfers funds, or reads private exchange credentials.
 
+## Event Tape Discord Subscription
+
+The operator-selected policy is configured with
+`contract_whale_monitor.discord.event_tape_push_enabled = true`.
+It subscribes the existing contract Discord channel to future BTC/ETH rows in the
+default event tape, including C/B/A/S, sustained observations and honestly labelled
+provisional/unrated events. Rating thresholds are unchanged. The BTC display volume
+floor and the shared event quality/price-deviation filters still apply; ETH uses
+the event-list visibility rule rather than the legacy 30,000 ETH alert floor.
+
+The producer persists raw observations, then uses the same grouping, unique
+turnover and quality projection as the page. It skips projection rounds with no
+new emitted observations. The projection considers up to 1,000 recent post-boot
+raw observations; durable source aliases carry delivery identity across changing
+representatives and a moving lookback. Related snapshots share one outbox entry;
+distinct rows are not dropped by the legacy directional cooldown.
+
+Only successful Discord save receipts set sent status. Receipt message/channel
+IDs are logged without the webhook credential for readback verification. Existing
+retry limits and personal-mention allowlists are retained. Read APIs never enqueue
+and activation does not backfill history. The event-tape policy requires the
+durable outbox; disabling the subscription restores the prior major-grade policy.
+
 ## Enable Dry Run
 
 Use dry-run for the first production boot:

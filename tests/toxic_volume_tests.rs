@@ -521,6 +521,7 @@ fn leader_breakdown() -> BTreeMap<String, VenueFlowBreakdown> {
 
 fn empty_vpin_state() -> VpinState {
     VpinState {
+        source_times: Default::default(),
         symbol: "BTC-PERP".to_string(),
         updated_at: 1760000000000,
         metrics: VpinMetrics {

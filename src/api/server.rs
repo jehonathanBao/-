@@ -7,7 +7,8 @@ use crate::{
     api::{
         active_trade_toxicity_routes, binance_alt_contract_routes, binance_orderflow_routes,
         btc_structure_routes,
-        calibration_routes, contract_event_routes, contract_timeline_routes, contract_whale_routes,
+        calibration_routes, contract_event_routes, contract_flow_ws_routes, contract_timeline_routes,
+        contract_whale_routes,
         dev_alert_routes, discord_notification_routes, durable_archive_dryrun_routes,
         durable_archive_write_audit_routes, durable_archive_write_routes, final_event_routes,
         fusion_routes, liquidation_cascade_routes, liquidation_toxicity_routes,
@@ -35,6 +36,11 @@ use crate::{
 pub fn router(state: AppState) -> Router {
     let security_config = security::ApiSecurityConfig::from_app_config(state.config());
     Router::new()
+        .route("/api/contract-whale/btc-desk", get(crate::api::btc_desk_routes::btc_desk_route))
+        .route("/api/contract-whale/trader-context", get(crate::api::trader_context_routes::trader_context_route))
+        .route("/api/contract-whale/trader-context/cases/:case_id", get(crate::api::trader_context_routes::trader_context_case_route))
+        .route("/api/contract-whale/behavior-process", get(crate::api::monitor_usefulness_routes::behavior_process_route))
+        .route("/api/toxicity/tof-outcomes", get(crate::api::monitor_usefulness_routes::tof_outcomes_route))
         .route("/", get(static_files::root))
         .route("/healthz", get(routes::healthz))
         .route("/readyz", get(routes::readyz))
@@ -93,6 +99,7 @@ pub fn router(state: AppState) -> Router {
             "/api/contract-whale/outcome-summary",
             get(contract_whale_routes::contract_whale_outcome_summary_route),
         )
+        .route("/api/contract-whale/producer-liveness", get(contract_whale_routes::contract_whale_producer_liveness_route))
         .route(
             "/api/contract-whale/rating-health",
             get(contract_whale_routes::contract_whale_rating_health_route),
@@ -208,6 +215,14 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/binance/orderflow",
             get(binance_orderflow_routes::binance_orderflow_route),
+        )
+        .route(
+            "/api/market/aggregated-funding",
+            get(crate::api::aggregated_funding_routes::aggregated_funding_route),
+        )
+        .route(
+            "/api/btc-orderbook-wall",
+            get(crate::api::btc_orderbook_wall_routes::btc_orderbook_wall_route),
         )
         .route(
             "/api/spot-whale/summary",
@@ -471,6 +486,10 @@ pub fn router(state: AppState) -> Router {
             get(toxic_signal_ws_routes::toxic_signal_ws_route),
         )
         .route("/ws/scan-logs", get(scan_log_routes::scan_log_ws_route))
+        .route(
+            "/ws/contract-flow",
+            get(contract_flow_ws_routes::contract_flow_ws_route),
+        )
         .route(
             "/api/toxicity/signal-groups/status",
             get(toxic_signal_group_routes::toxic_signal_group_status_route),
@@ -904,7 +923,12 @@ pub async fn serve(config: AppConfig, state: AppState) -> anyhow::Result<()> {
         .await
         .with_context(|| format!("failed to bind {addr}"))?;
     tracing::info!("btc-toxic-flow-monitor-rs listening on http://{addr}");
-    axum::serve(listener, router(state))
+    let funding_task = state.aggregated_funding_service().start();
+    let wall_task = state.btc_orderbook_wall_service().start();
+    let result = axum::serve(listener, router(state))
         .await
-        .context("api server failed")
+        .context("api server failed");
+    if let Some(task) = funding_task { task.abort(); }
+    if let Some(task) = wall_task { task.abort(); }
+    result
 }

@@ -1,0 +1,67 @@
+# R45 私有容量会话方案（待实现与审查）
+
+> 最新状态：R45已实际部署，47组1166后端回归及8项原生专项通过，真实进程二进制摘要已核实；新原30分钟/5客户端窗口已启动，warmup ready。最终运行验收尚未终态，详见同日r45-session-baseline-deployment。此前blocked与未部署均为历史检查点。
+
+目的：完成原T1/T6/T9性能门，保留原500ms/1秒/30分钟5客户端目标，不改变任何评级、来源边界、采样、Discord门禁或前向协议。R40仍在生产，9/11验收拒绝。R43真实同库观测20秒WAL代际不变，跨周期重复精确扫描具有避免机会。方案不是性能通过证据。
+
+## 三种选择
+
+继续每周期精确扫描保留最简单边界，但原门未通过。把全部namespace留在大页缓存需要额外约160MiB且首次扫描更慢，未证明收益。推荐只有一个上下文worker私有的有界会话：稳定同一SQLite连接和一个原不可变native基线；仍逐周期重新验证容量和当前提交视图，未知必须回退或拒绝。
+
+## 固定边界
+
+- 一个worker至多一槽，不共享给普通读取、其他任务或维护批次；只在原busy guard下取出/归还。不同SqliteStore实例/写锁身份即使路径相同也不可混用。连接空闲时autocommit，无游标/事务/锁，缓存保持原小上限，不增加160MiB配置。
+- seed不能Clone/Default或转移到任意新连接；构造和连接配对仅限storage内部，runtime只能借用不可移出的seed槽。缓存与原native基线共同绑定同一个仍存活的连接，不能用路径或裸地址复用的偶然相等授权。
+- 保留原exact namespace和原native WAL头/最小大小/page size，不把每次上界写回exact基线。每次实际BEGIN读视图中核对schema/temp/layout、原生文件未移动、完整WAL代际与大小；上界只用原namespace+当前完整同代际WAL。仅在上界严格满足对应门时可避免exact扫描，近阈值/未知/重置走原精确路径，绝不近似拒绝或允许。
+- 每次写入仍BEGIN IMMEDIATE后重新核对，不持有共享writer锁进行preflight/业务读/计算。保留独立intake与每个case COMMIT，以及成功COMMIT立即完成的observer/cleanup/init记账。242MiB strict intake和250MiB inclusive hard保持。
+- 每次借用新鲜diagnostic，跨周期retain必须如实标注，不能虚构每周期close或留下active/waiting/opening计数；真正关闭或失败的耗时仍在原全周期计时内。
+- 现有runtime会把部分intake/archive错误降级为missingReasons后仍Ok(snapshot)/published；这绝不是会话可复用的证据。独立job-local reusable默认false/显式失效标记，任何写失败、未知DML、短timer不确定、global过期都不能归还；最终原end检查后才显式seal，普通Ok返回不会自动缓存。
+- 身份丢失不能走旧连接上的exact补救：main HAS_MOVED、同路径新Store/写锁身份变化，必须销毁旧连接与seed，再由当前Store重新打开并完整准备；身份仍未知则defer。只有容量证明失效（例如WAL代际变化）才可以在身份仍确定的当前连接上重新exact。
+- 会话结构拥有Connection、无借用Seed、已知total_changes和Store身份；作业临时借IntakeCapacity，不缓存带连接借用的类型或diagnostic，不使用Pin/transmute或制造static借用。长空闲在checkout检测并销毁；stop/drop关闭放在blocking路径，不能阻塞Tokio。
+- seed还必须持有“上次已归因成功提交后的expected total_changes”。新作业不能直接读取当前total_changes作为新expected来吸收未知DML。archive现有consuming API需要一个受封闭接口约束的成功状态返回；只有真实COMMIT成功后推进已知变化，读事务rollback不推进。archive错误即使业务降级成功，seed和连接也一并销毁，历史已提交prefix和observer/init/cleanup记账仍保留。
+- 只有整个会话操作成功、所有已创建短deadline均完成显式retire屏障、autocommit且设置恢复时可归还；error/panic/取消、poison、连接漂移均销毁连接与seed。原全周期结束/发布检查不因复用而延后或重新计时。不能关闭全局SQLite统计或线程互斥。
+- 不支持原生VFS/文件身份的路径继续原精确能力；Windows功能正确不等于Linux native能力已被覆盖。
+
+## 有序实施和证明
+
+1. 独立设计审查，先指出无法证明的连接/seed/回退生命周期问题。
+2. 实际文件SQLite RED：同一worker两次完整producer作业每次原先各一次exact，目标稳态同代际仅首次exact；下一新会话必须exact。比较全部持久结果与原exact实现，同source/cutoff/clock，不只测helper。
+3. 测seed保持原exact值而非累计叠加；同代际外部namespace及其他表提交、own提交后新周期，全部不会漏算；近界和242/250语义对照；WAL重置/缩短/header损坏/schema/temp/ATTACH/主文件替换/unsupported强制exact或拒绝。
+4. 测写错误被降级为Ok(snapshot)后仍销毁、不明DML不能在下周期吸收、会话错误/panic/取消/写锁busy后的状态、真实failed COMMIT独立prefix、延迟旧interrupt不取消下一周期、retire失败不能归还、store重绑无复用、最终销毁及真实diagnostics生命周期；其他writer可在preflight和计算间提交。
+5. 运行对应Windows父回归和实际Linux native用例；独立审查后再完整原Linux后端矩阵。冻结来源期间不改源码，沿用已修缓存与足够release内存；不重复无变更旧构建。
+6. 同输入对照和资源预算证据合格后，按原单服务发布保护同步一次、保留R40前驱与观测DB/回执，原完整30分钟门重新运行；不拼旧窗口、不删失败、不改原门。
+
+工程还包括原生200%界面和最终报告/运行对账，保持未完成。策略自然28日继续pending/unvalidated；本方案不迁移正式评级或新增提醒。
+
+## 独立设计审查与实际RED
+
+审查指出并已纳入：deferred写入被转成Ok(snapshot)仍不能归还；未知DML不能由新checkout吸收total_changes；文件/Store身份丢失必须销毁旧连接而不是旧c上精扫；旧timer退休失败销毁；长期空闲/stop不能在Tokio同步关闭SQLite。容量代际失效与连接身份失效分开。
+
+跨作业真实producer回归已在Linux冻结源运行，revision1c6e08700c036fc75458d6b26d20e064e864d42b60b69e0e50031645048e9f8a/815文件，仅新增该测试。两次均真实published且归档cutoff到第二次、同WAL头、共享writer诊断归零；最终唯一失败为exact scan actual2 expected1。测试实际1条失败/582过滤/无忽略，运行0.13秒，test profile编译39.40秒；退出101为预期RED，无OOM，所属容器已删除。独立review确认不是无效夹具、重复计数或跳过业务导致。日志SHA0a184deec95dd3e1bdef3532b7394a5b53899d19e414fa271bedb1fd37ba8956。不是功能通过或性能证据，下一步必须实现而非降低断言。
+
+## 会话销毁的最小所有权落实方向
+
+避免把持久SQLite Connection放在可能于Tokio上析构的Worker字段。可以沿用原blocking执行路径，改成每worker一条有界capacity1的生产作业信箱：blocking receiver在本线程拥有可选ResearchSession，作业仍是原有同步闭包，空闲30秒或sender关闭就在blocking线程销毁会话并退出。Worker只持有sender，不持有Connection；idle receiver不能持有Worker强Arc以免sender形成生命周期环，只有实际队列作业持有runtime/guard。关闭后的sender在下一次受busy guard保护的schedule检测，才创建一个新receiver；full不能另开第二个actor。任务丢弃/启动失败必须让已捕获busy guard释放，不增加无界队列或任务。原queued/end/source时钟带入闭包，信箱等待仍算原1秒总预算。
+
+该方向需要独立验证关闭/空闲/取消/异常的真实生命周期，不能因为传递闭包就假定actor正确。连接必须在最初的blocking线程内创建并始终留在那里；不缓存IntakeCapacity引用，不造static自引用。专用session保持原小缓存。每轮只有显式seal持久化成功见证、retire、autocommit、模式恢复与全局时间检查之后才归还，不由普通Result::Ok自动判断。
+
+
+## 当前本地实现检查点（2026-10-24）
+
+R45私有session/原native基线已实现于限定五个生产源文件，新添sqlite/research_session_tests.rs。实际写锁poison/入口已过期两条RED均复现，修复后2/2通过；加入不同数据库连接路径身份测试后Windows3/3通过。每次归档after_begin进入enter_writer时重新核对Store路径与SQLite实际main路径，避免仅gate开始时检查而遗漏多案例COMMIT之间的alias retarget。Unix checkout retarget及真实prefix提交后retarget/suffix拒绝用例已写，尚未运行。独立复审确认之前P2在源码层闭合，未发现新增P1/P2，不是运行放行。
+
+actor空闲超时已在sender锁内最后try_recv，有作业继续，否则closing置位/摘除sender、blocking线程关闭后退出；closing期间拒绝新actor。原真实时钟端到端用例实际通过，1test/93.33秒，编译84秒。此前完整运行被过早终止，读源码才确认它允许140秒，不能把那次人为中断当成actor挂起反例；更正记录已写入build-duration-root-cause。
+
+完整Windows库574测试已终态exit0：574通过、0失败、0忽略，测试198.20秒、编译25.43秒，session63049。Linux v1启动前置失败：Docker引擎原先不在运行，无容器建立；启动Desktop后pipe出现但info仍未响应，辅助服务Stopped且当前用户无法启动，已请求用户确认引擎状态。v2已冻结816个公开文件、6个限定变更、revision beb25db0bf0feae9dc2c39e9c13bbb21a06aae8a6b1b8c38e3dc3e57b6908129，未启动构建。没有部署候选或改线上评级/推送，R40生产原验收仍9/11拒绝。
+
+
+## 生命周期专项验证补充
+
+新增2条actor专项在Windows真实执行通过，0失败/忽略，测试0.04秒、编译86秒，session76292。第一条在保留TraderContextRuntime所有者时销毁独立Tokio runtime，确认blocking actor空闲后结束；负例清理有界。第二条实际制造running job panic，验证容量1队列接受下一作业、拒绝额外尾部、恢复后继续执行且异常/跳过计数各1。cfg(test)仅注入短idle，生产仍30秒。此前574项全库通过发生在新增两条之前，不伪称当前576项全库已跑。
+
+Linux启动状态重新有界检查5秒仍无响应；未启动新的构建容器。最新候选重新冻结到独占linux-v3目录，816文件、revision c5cb5f8c4169c6896125a2ede00be7d51cb10fbf90e1fe6c9a7e94a1459c148c。v1原前置失败记录不改，v2未运行来源快照保留。等待Docker引擎外部恢复；不自动重置WSL、删除缓存、替代生产构建或改低门槛。服务器仍R40，目标继续active。
+
+
+## 目标受阻检查点
+
+连续三个目标回合相同外部条件未恢复：本机Docker Linux引擎未响应，辅助服务仍Stopped，当前账户无法启动该服务。当前限定源码与linux-v3冻结摘要一致，v3无owner/result，未开始构建。Windows前一版本全库574项及随后两条actor专项通过，独立复审无新增P1/P2，不替代Linux门。已无必要且独立于此环境的代码修改；不再为了维持active而添加无关测试或重跑同样检查。目标标记blocked而不是complete。用户恢复Linux引擎后可继续，届时先重新核实来源和资源，再运行原生用例及后续原门，生产R40不变。

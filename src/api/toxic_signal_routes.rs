@@ -12,9 +12,7 @@ use crate::{
         orderbook_wall_interpretation_service::build_orderbook_wall_interpretation_recent,
         orderbook_wall_lifecycle::build_orderbook_wall_lifecycle_report,
         structural_toxicity_service::build_structural_toxicity_recent,
-        toxic_signal_fusion_service::{
-            build_toxic_signal_fusion_recent, build_toxic_signal_fusion_status,
-        },
+        toxic_signal_fusion_service::build_toxic_signal_fusion_status,
     },
     types::{
         orderbook_wall::{OrderbookWallInterpretationReport, OrderbookWallLifecycleReport},
@@ -89,41 +87,7 @@ pub async fn toxic_signal_fusion_for_symbol(
 }
 
 fn build_report(state: &AppState, requested_symbol: &str) -> ToxicSignalRecentResponse {
-    let active_trade_recent = build_active_trade_toxicity_recent(
-        requested_symbol,
-        &state.flow_state(),
-        &state.sweep_state(),
-        &state.markout_state(),
-    );
-    let liquidation_recent = build_liquidation_toxicity_recent(
-        requested_symbol,
-        &state.liquidation_state(),
-        &state.flow_state(),
-        &state.sweep_state(),
-        &state.markout_state(),
-    );
-    let wall_lifecycle_report = build_lifecycle_report(state, requested_symbol);
-    let wall_interpretation_report = build_interpretation_report(
-        requested_symbol,
-        &wall_lifecycle_report,
-        &active_trade_recent,
-        &liquidation_recent,
-    );
-    let structural_recent = build_structural_toxicity_recent(
-        requested_symbol,
-        &active_trade_recent,
-        &liquidation_recent,
-        &wall_lifecycle_report,
-        &wall_interpretation_report,
-    );
-    build_toxic_signal_fusion_recent(
-        requested_symbol,
-        &active_trade_recent,
-        &liquidation_recent,
-        &wall_lifecycle_report,
-        &wall_interpretation_report,
-        &structural_recent,
-    )
+    crate::api::toxic_quality_scorecard_routes::build_fusion_recent(state, requested_symbol)
 }
 
 fn build_lifecycle_report(

@@ -1,3 +1,4 @@
+use super::{estimated_reference_range, finite_price_move, reference_price_anchor};
 use crate::contract_whale_monitor::types::{
     ContractWhaleNoTradeZone, ContractWhalePriceResponseType, ContractWhaleSignal,
 };
@@ -55,20 +56,16 @@ pub fn to_no_trade_zone(
     signal: &ContractWhaleSignal,
     reason: &str,
 ) -> Option<ContractWhaleNoTradeZone> {
-    let anchor = signal
-        .order_price_usd
-        .or(signal.current_market_price_usd)
-        .unwrap_or_default();
-    if anchor <= 0.0 {
-        return None;
-    }
+    let anchor = reference_price_anchor(signal)?;
     let band_pct =
-        (signal.price_move_pct.unwrap_or(0.12).abs().max(0.12) / 100.0).clamp(0.0012, 0.0040);
-    let low_price = round2(anchor * (1.0 - band_pct));
-    let high_price = round2(anchor * (1.0 + band_pct));
+        (finite_price_move(signal).unwrap_or(0.12).abs().max(0.12) / 100.0).clamp(0.0012, 0.0040);
+    let (low_price, high_price) = estimated_reference_range(anchor, band_pct)?;
     Some(ContractWhaleNoTradeZone {
         reason: human_reason(reason).to_string(),
-        range_label: format_price_range(low_price, high_price),
+        range_label: format!(
+            "估算参考风险带 {:.0} - {:.0}（需确认）",
+            low_price, high_price
+        ),
         low_price,
         high_price,
     })
@@ -86,12 +83,4 @@ fn human_reason(reason: &str) -> &'static str {
         "quality_below_threshold" => "事件质量分偏低，先保持观察。",
         _ => "当前不满足交易门槛，保留为 no-trade 观察区。",
     }
-}
-
-fn format_price_range(low: f64, high: f64) -> String {
-    format!("{:.0} - {:.0}", low, high)
-}
-
-fn round2(value: f64) -> f64 {
-    (value * 100.0).round() / 100.0
 }

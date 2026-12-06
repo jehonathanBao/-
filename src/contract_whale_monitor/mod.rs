@@ -3,6 +3,11 @@
 
 pub mod aggregator;
 pub mod behavior_assessment;
+pub mod behavior_diagnostics;
+pub mod behavior_evaluation;
+pub mod behavior_evaluation_runtime;
+pub mod behavior_grade;
+pub mod behavior_process;
 pub mod classification;
 pub mod cluster;
 pub mod collector_binance;
@@ -17,26 +22,36 @@ pub mod discord_notifier;
 pub mod emission;
 pub mod event_lifecycle;
 pub mod event_quality;
+pub mod execution_process;
 pub mod hourly_delta_alert;
+pub mod hunter_case_ledger;
+pub mod hunter_observer;
 pub mod impact_baseline;
 pub mod impact_episode;
 pub mod impact_forecast;
 pub mod impact_grade;
 pub mod impact_v4_2;
 pub mod impact_v4_2_gate;
+pub mod impact_window_shadow;
 pub mod intelligence;
 pub mod merge;
 pub mod normalizer;
 pub mod outcome_calibration;
 pub mod passive_execution;
+pub mod passive_discovery;
+pub mod raw_execution_observer;
 pub mod persistence;
+pub mod producer_liveness;
 pub mod replay;
 pub mod scoring;
 pub mod sustained_flow;
 pub mod trading;
+pub mod trader_context;
 pub mod trajectory;
 pub mod types;
 pub mod v4_backfill;
+pub mod volume_grade_runtime;
+pub mod volume_grade;
 
 pub use config::ContractWhaleRuntimeConfig;
 
@@ -64,3 +79,7 @@ pub mod log_events {
     pub const HOURLY_DELTA_BACKFILL_OK: &str = "cwm.hourly_delta.backfill.ok";
     pub const HOURLY_DELTA_DISCORD_SENT: &str = "cwm.hourly_delta.discord.sent";
 }
+
+pub mod behavior_read_model;
+
+pub(crate) mod read_deadline;

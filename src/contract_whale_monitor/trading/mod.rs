@@ -187,20 +187,20 @@ pub fn build_trading_decision_response(
 }
 
 fn build_entry_zone(signal: &ContractWhaleSignal) -> ContractWhaleTradingEntryZone {
-    let anchor = signal
-        .order_price_usd
-        .or(signal.current_market_price_usd)
-        .unwrap_or_default();
-    if anchor <= 0.0 {
+    let Some(anchor) = reference_price_anchor(signal) else {
         return ContractWhaleTradingEntryZone::default();
-    }
-    let band_pct = (signal.price_move_pct.unwrap_or(0.18).abs() / 100.0).clamp(0.0010, 0.0035);
-    let low_price = round2(anchor * (1.0 - band_pct));
-    let high_price = round2(anchor * (1.0 + band_pct));
+    };
+    let band_pct = (finite_price_move(signal).unwrap_or(0.18).abs() / 100.0).clamp(0.0010, 0.0035);
+    let Some((low_price, high_price)) = estimated_reference_range(anchor, band_pct) else {
+        return ContractWhaleTradingEntryZone::default();
+    };
     ContractWhaleTradingEntryZone {
         low_price,
         high_price,
-        label: format!("{:.0} - {:.0}", low_price, high_price),
+        label: format!(
+            "估算参考风险带 {:.0} - {:.0}（需确认）",
+            low_price, high_price
+        ),
     }
 }
 
@@ -208,24 +208,27 @@ fn build_invalidation(
     signal: &ContractWhaleSignal,
     direction: TradingDirection,
 ) -> ContractWhaleTradingInvalidation {
-    let anchor = signal
-        .order_price_usd
-        .or(signal.current_market_price_usd)
-        .unwrap_or_default();
-    if anchor <= 0.0 {
+    let Some(anchor) = reference_price_anchor(signal) else {
         return ContractWhaleTradingInvalidation::default();
-    }
+    };
     let distance_pct =
-        ((signal.price_move_pct.unwrap_or(0.20).abs() / 100.0) * 1.35).clamp(0.0025, 0.0080);
+        ((finite_price_move(signal).unwrap_or(0.20).abs() / 100.0) * 1.35).clamp(0.0025, 0.0080);
     let price_level = match direction {
         TradingDirection::Long => round2(anchor * (1.0 - distance_pct)),
         TradingDirection::Short => round2(anchor * (1.0 + distance_pct)),
         TradingDirection::NoTrade => round2(anchor),
     };
+    if !price_level.is_finite() || price_level <= 0.0 {
+        return ContractWhaleTradingInvalidation::default();
+    }
     let reason = match direction {
-        TradingDirection::Long => "跌破主力吸收参考位，说明顺势跟随结构减弱。",
-        TradingDirection::Short => "重新站回压制参考位上方，说明压制结构减弱。",
-        TradingDirection::NoTrade => "当前仅作观察，不构成结构风险边界。",
+        TradingDirection::Long => {
+            "下侧估算参考风险边界：按锚定价格及百分比距离估算，需确认，不代表已测量的吸收位。"
+        }
+        TradingDirection::Short => {
+            "上侧估算参考风险边界：按锚定价格及百分比距离估算，需确认，不代表已测量的压制位。"
+        }
+        TradingDirection::NoTrade => "估算参考价位仅供观察，需确认，不构成结构风险边界。",
     };
     ContractWhaleTradingInvalidation {
         price_level,
@@ -244,7 +247,7 @@ fn build_reasons(signal: &ContractWhaleSignal) -> Vec<String> {
     if signal.dominance >= 0.55 {
         reasons.push(format!("方向占比 {:.1}%", signal.dominance * 100.0));
     }
-    if let Some(price_move_pct) = signal.price_move_pct {
+    if let Some(price_move_pct) = finite_price_move(signal) {
         if price_move_pct.abs() >= 0.10 {
             reasons.push(format!("价格顺势 {:.2}%", price_move_pct));
         }
@@ -283,6 +286,153 @@ fn push_unique_no_trade_zone(
     zones.truncate(3);
 }
 
-fn round2(value: f64) -> f64 {
-    (value * 100.0).round() / 100.0
+pub(super) fn round2(value: f64) -> f64 {
+    if value.abs() > f64::MAX / 100.0 {
+        value
+    } else {
+        (value * 100.0).round() / 100.0
+    }
+}
+
+pub(super) fn reference_price_anchor(signal: &ContractWhaleSignal) -> Option<f64> {
+    signal
+        .order_price_usd
+        .filter(|price| price.is_finite() && *price > 0.0)
+        .or_else(|| {
+            signal
+                .current_market_price_usd
+                .filter(|price| price.is_finite() && *price > 0.0)
+        })
+}
+
+pub(super) fn finite_price_move(signal: &ContractWhaleSignal) -> Option<f64> {
+    signal.price_move_pct.filter(|value| value.is_finite())
+}
+
+pub(super) fn estimated_reference_range(anchor: f64, band_pct: f64) -> Option<(f64, f64)> {
+    let low = round2(anchor * (1.0 - band_pct));
+    let high = round2(anchor * (1.0 + band_pct));
+    (low.is_finite() && high.is_finite() && low > 0.0 && high > 0.0).then_some((low, high))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn signal() -> ContractWhaleSignal {
+        serde_json::from_value(serde_json::json!({
+            "id": "reference-band-test", "ts": 1, "symbol": "BTC", "windowSec": 15,
+            "signalType": "aggressive_buy", "direction": "buy", "severity": "high",
+            "score": 80, "totalVolumeBtc": 1000.0, "netVolumeBtc": 700.0,
+            "totalNotionalUsd": 100000000.0, "dominance": 0.7,
+            "exchanges": [], "dataQuality": 90, "discordEligible": false,
+            "discordSent": false, "discordReason": "read-only-test", "finalResult": "observe",
+            "readOnly": true, "analysisOnly": true, "executionEnabled": false,
+            "orderPriceUsd": 100.0, "currentMarketPriceUsd": 200.0, "priceMovePct": 0.2
+        }))
+        .expect("valid read-only reference-band fixture")
+    }
+
+    #[test]
+    fn reference_bands_are_estimates_requiring_confirmation() {
+        let signal = signal();
+        let zone = build_entry_zone(&signal);
+        assert_eq!((zone.low_price, zone.high_price), (99.8, 100.2));
+        assert!(zone.label.contains("估算参考风险带"));
+        assert!(zone.label.contains("需确认"));
+        for direction in [TradingDirection::Long, TradingDirection::Short] {
+            let boundary = build_invalidation(&signal, direction);
+            assert!(boundary.reason.contains("估算"));
+            assert!(boundary.reason.contains("需确认"));
+            assert!(!boundary.reason.contains("吸收参考位"));
+            assert!(!boundary.reason.contains("压制结构"));
+        }
+        assert_eq!(
+            build_invalidation(&signal, TradingDirection::Long).price_level,
+            99.73
+        );
+        assert_eq!(
+            build_invalidation(&signal, TradingDirection::Short).price_level,
+            100.27
+        );
+    }
+
+    #[test]
+    fn invalid_order_anchors_fall_back_to_finite_positive_market_price() {
+        for anchor in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -100.0] {
+            let mut signal = signal();
+            signal.order_price_usd = Some(anchor);
+            let zone = build_entry_zone(&signal);
+            assert_eq!(
+                (zone.low_price, zone.high_price),
+                (199.6, 200.4),
+                "anchor {anchor}"
+            );
+            assert_eq!(
+                build_invalidation(&signal, TradingDirection::Long).price_level,
+                199.46
+            );
+        }
+    }
+
+    #[test]
+    fn unavailable_anchors_emit_default_finite_values() {
+        for anchor in [
+            None,
+            Some(f64::NAN),
+            Some(f64::INFINITY),
+            Some(0.0),
+            Some(-1.0),
+        ] {
+            let mut signal = signal();
+            signal.order_price_usd = anchor;
+            signal.current_market_price_usd = anchor;
+            let zone = build_entry_zone(&signal);
+            let boundary = build_invalidation(&signal, TradingDirection::Long);
+            assert_eq!((zone.low_price, zone.high_price), (0.0, 0.0));
+            assert_eq!(boundary.price_level, 0.0);
+        }
+    }
+
+    #[test]
+    fn nonfinite_price_moves_use_default_estimates_and_never_claim_follow_through() {
+        for price_move in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut signal = signal();
+            signal.price_move_pct = Some(price_move);
+            let zone = build_entry_zone(&signal);
+            assert_eq!((zone.low_price, zone.high_price), (99.82, 100.18));
+            assert_eq!(
+                build_invalidation(&signal, TradingDirection::Long).price_level,
+                99.73
+            );
+            assert!(!build_reasons(&signal)
+                .iter()
+                .any(|reason| reason.contains("价格顺势")));
+        }
+    }
+
+    #[test]
+    fn overflowed_estimates_are_unavailable_instead_of_nonfinite() {
+        let mut signal = signal();
+        signal.order_price_usd = Some(f64::MAX);
+        let zone = build_entry_zone(&signal);
+        assert_eq!((zone.low_price, zone.high_price), (0.0, 0.0));
+        assert!(zone.label.is_empty());
+        let boundary = build_invalidation(&signal, TradingDirection::Short);
+        assert_eq!(boundary.price_level, 0.0);
+        assert!(boundary.reason.is_empty());
+    }
+
+    #[test]
+    fn no_trade_reference_bands_filter_invalid_prices_and_label_estimates() {
+        let mut signal = signal();
+        signal.order_price_usd = Some(f64::NAN);
+        signal.price_move_pct = Some(f64::INFINITY);
+        let zone = to_no_trade_zone(&signal, "price_response_missing").expect("finite fallback");
+        assert_eq!((zone.low_price, zone.high_price), (199.76, 200.24));
+        assert!(zone.range_label.contains("估算参考风险带"));
+        assert!(zone.range_label.contains("需确认"));
+        signal.current_market_price_usd = Some(-1.0);
+        assert!(to_no_trade_zone(&signal, "price_response_missing").is_none());
+    }
 }

@@ -1,7 +1,8 @@
 import { memo, useEffect, useMemo, useState } from "react";
-import PriceChart from "./PriceChart.jsx";
-import EventTraceTimeline from "./EventTraceTimeline.jsx";
-import MarketObservatory from "./observatory/MarketObservatory.jsx";
+import ContractFlowView from "./data-stream/ContractFlowView.jsx";
+import BtcOrderbookWallPanel from "./BtcOrderbookWallPanel.jsx";
+import BtcTradingDesk from "./BtcTradingDesk.jsx";
+import { isVolumeRatingSnapshot, normalizeSavedRatingEvidence, volumeRatingLabel, volumeRatingMatchesGrade, volumeRatingTimeframe } from "../api/contractWhaleRatingEvidence.js";
 import {
   CWM_MAX_PRICE_DEVIATION_PCT,
   fetchContractEventDebugCounts,
@@ -119,6 +120,8 @@ function writeEventFeedSessionCache(filters, payload) {
     return;
   }
   try {
+    const dataState = String(payload.dataState || "fresh").toLowerCase();
+    if (payload.degraded || !["fresh", "empty"].includes(dataState)) return;
     window.sessionStorage.setItem(
       eventFeedSessionCacheKey(filters),
       JSON.stringify({
@@ -967,47 +970,21 @@ export default function ContractWhaleMonitor({ lockedSymbol = "BTC" }) {
 
   return (
     <section className="contract-workspace overflow-x-hidden" data-testid="contract-workspace">
-      <ContractWorkspaceCommandBar
-        contractEvents={contractEvents}
-        latestItems={latestItems}
-        summary={summary}
-        symbol={assetSymbol}
-      />
-      <ContractWorkspaceStatusRibbon
-        displayFilterLabel={displayFilterLabel}
-        intelligence={currentDisplayIntelligence}
-        summary={summary}
-      />
-      <V42GateStatusPanel gate={state.v42Gate} />
-
+      <header className="flow-page-heading"><div><p>合约监控 <span>/ {assetSymbol} 永续</span></p><h1>合约资金观察<span>买卖力量，直接可见</span></h1></div><span className="flow-workspace-label">实时成交 / 事件证据</span></header>
+      {assetSymbol === "BTC" && <BtcTradingDesk />}
       <section
         className="contract-primary-grid"
         data-testid="primary-analysis-grid"
       >
-        <div className="min-w-0 control-room-contract-chart">
-          <PriceChart
-            key={assetSymbol}
-            points={visibleContractEvents.map(item => ({
-              time: item.ts,
-              price: item.triggerPriceUsd ?? item.triggerPrice ?? item.price
-                ?? item.sourceSignal?.triggerPriceUsd ?? item.sourceSignal?.triggerPrice
-                ?? item.sourceSignal?.price,
-            }))}
-            title={`${assetSymbol} 事件价格轨迹`}
-            symbol={assetSymbol}
-            description="事件触发价 · 非连续行情"
-            loading={state.contractEventsLoading}
-            discrete
-          />
-          <EventTraceTimeline items={visibleContractEvents} onSelect={setSelectedSignalId} selectedId={selectedSignalId} />
-        </div>
-        <ContractDeskInsightRail
-          intelligence={currentDisplayIntelligence}
-          latestItems={latestItems}
-          summary={summary}
-        />
+        <ContractFlowView symbol={assetSymbol} trend={summary.enabled === false ? null : summary.trend60s} events={visibleContractEvents}
+          loading={state.loading} stale={state.dataSlices.status.state !== "fresh"}
+          eventsStale={state.dataSlices.historical.state !== "fresh"} onOpenEvent={setSelectedSignalId}/>
       </section>
-      <MarketObservatory key={assetSymbol} samples={visibleContractEvents} observations={visibleContractEvents} symbol={assetSymbol} mode="events" stale={state.dataSlices.historical.state !== "fresh"} />
+      <ContractWorkspaceCommandBar contractEvents={contractEvents} latestItems={latestItems} summary={summary} symbol={assetSymbol}/>
+      <ContractWorkspaceStatusRibbon displayFilterLabel={displayFilterLabel} intelligence={currentDisplayIntelligence} summary={summary}/>
+      <V42GateStatusPanel gate={state.v42Gate}/>
+      {assetSymbol === "BTC" && <BtcOrderbookWallPanel />}
+      <details className="flow-market-context"><summary>市场背景 <span>结构 · 流动性 · 风险</span><b>展开分析 +</b></summary><ContractDeskInsightRail intelligence={currentDisplayIntelligence} latestItems={latestItems} summary={summary}/></details>
       <section className="control-room-event-workspace" aria-label="合约事件工作区">
           <div className="contract-filter-dock">
             <ContractWhaleFilters
@@ -1229,8 +1206,9 @@ function ContractWorkspaceMetric({ label, value, tone = null }) {
 
 function V42GateStatusPanel({ gate }) {
   if (!gate) return null;
+  const formatGateBps = (value) => value == null || !Number.isFinite(Number(value)) ? "—" : `${Number(value).toFixed(1)} bps`;
   const stateLabel = {
-    OPEN: "自动方向性告警已开放",
+    OPEN: "样本与观察净收益条件达标",
     CANARY: "试运行抽样中",
     SHADOW_COLLECTING: "样本收集中",
     ELIGIBLE: "满足候选条件，等待门控",
@@ -1242,15 +1220,15 @@ function V42GateStatusPanel({ gate }) {
   return (
     <section className="mb-3 rounded-lg border border-cyan-500/20 bg-slate-950/55 px-3 py-2 text-xs text-slate-300" data-testid="v42-gate-status">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <span className="font-bold text-cyan-200">V4.2 自动门控</span>
+        <span className="font-bold text-cyan-200">V4.2 自动门控 · 全局汇总</span>
         <span className={openCount > 0 && gate.armed && !gate.forceClosed ? "text-emerald-300" : "text-amber-300"}>{stateLabel}</span>
         <span>OPEN {openCount} · CANARY {canaryCount}</span>
         <span>武装：{gate.armed ? "是" : "否"} · 强制关闭：{gate.forceClosed ? "是" : "否"}</span>
-        <span className="text-slate-500">样本达标自动开放；门控只决定是否发方向性告警，评级与样本继续正常显示</span>
+        <span className="text-slate-500">OPEN 表示该 cohort 的样本与观察净收益条件达标；实际告警仍受全局每日共享预算和独立发送门控限制。评级与样本继续正常显示。</span>
       </div>
       {gate.cohorts?.length ? (
         <div className="mt-1 flex flex-wrap gap-2 text-[11px] text-slate-500">
-          {gate.cohorts.slice(0, 8).map((item) => <span key={item.cohortKey}>{item.cohortKey} · {item.state} · N={item.rawSampleCount} · 准确率 {(Number(item.accuracy || 0) * 100).toFixed(0)}%</span>)}
+          {gate.cohorts.slice(0, 8).map((item) => <span key={item.cohortKey}>{item.cohortKey} · {item.state} · N={item.rawSampleCount} · 方向命中率 {(Number(item.accuracy || 0) * 100).toFixed(0)}% · 观察净均值 {formatGateBps(item.netMeanBps)} · 观察净中位 {formatGateBps(item.netMedianBps)} · 假设成本 {formatGateBps(item.transactionCostBps)}</span>)}
         </div>
       ) : <div className="mt-1 text-[11px] text-slate-500">尚无完成结算的 V4.2 门控样本</div>}
     </section>
@@ -1350,7 +1328,7 @@ function ContractDeskInsightRail({ intelligence, latestItems, summary }) {
         <div className="contract-opportunity-card">
           <p>首选结构</p>
           <strong>{setup?.setupType ? `#1 · ${setup.setupType}` : "暂无明确结构"}</strong>
-          <span>{setup ? `${setup.directionLabel} · ${setup.score}/100 · ${setup.confidence}%` : "等待事件确认"}</span>
+          <span>{setup ? `${setup.directionLabel} · ${setup.score}/100 · 规则强度 ${setup.confidence}/100` : "等待事件确认"}</span>
         </div>
         <div className="contract-risk-card">
           <p>失效 / No-trade</p>
@@ -1825,9 +1803,9 @@ function HistoricalEventStreamPanel({
   displayFilterLabel,
   symbol,
 }) {
-  const historicalVolumeLabel = `窗口总流量 ${baseAssetSymbol(symbol)}`;
+  const historicalVolumeLabel = `展示量 ${baseAssetSymbol(symbol)}`;
   const volumeTooltip =
-    "总流量 = 主动买量 + 主动卖量；历史事件会跨已启用交易所聚合。ACTIVE/CLOSED 优先显示真实换手，原始 1s 数据不足时显示生命周期峰值窗口，不对重复窗口相加。";
+    "展示量按行内来源读取：实际去重换手、峰值回退或最新窗口。总流量 = 主动买量 + 主动卖量是窗口统计定义；历史事件会跨已启用交易所聚合，不对重叠窗口重复相加。";
   const diagnostics = deriveEventFeedDiagnostics({
     contractEvents,
     debugCounts,
@@ -1949,9 +1927,9 @@ function LifecycleEventSections({
   onOpenSignal,
   symbol,
 }) {
-  const lifecycleVolumeLabel = `峰值窗口流量 ${baseAssetSymbol(symbol)}`;
+  const lifecycleVolumeLabel = `展示量 ${baseAssetSymbol(symbol)}`;
   const volumeTooltip =
-    "总流量 = 主动买量 + 主动卖量；ACTIVE/CLOSED 优先显示事件真实换手，raw 1s bucket 缺失时显示生命周期内的峰值窗口流量。";
+    "展示量按行内来源读取：实际去重换手、峰值回退或最新窗口。总流量 = 主动买量 + 主动卖量是窗口统计定义；ACTIVE/CLOSED 不对重叠窗口重复相加。";
 
   return (
     <section className="mt-4 space-y-4" id="contract-whale-lifecycle">
@@ -2081,7 +2059,7 @@ function ContractWhaleSystemStatusPanel({
           ) : null}
 
           <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3 text-xs leading-5 text-slate-400">
-            <p>这里保留延迟、防抖和保留策略诊断，不再抢占首屏交易事件区域。</p>
+            <p>以下延迟按所选交易对统计；保留策略为全局汇总。</p>
             {latencyDebug && !latencyDebug.error ? (
               <LatencyGuardPanel summary={diagnostics.latencySummary} />
             ) : null}
@@ -2148,7 +2126,7 @@ function ContractWhaleSystemStatusPanel({
             ) : null}
             {retentionStatus ? (
               <p className="mt-2 text-cyan-100">
-                retention: flow 保留 {retentionStatus.flowRetentionDays} 天 · signal 默认 {retentionStatus.signalRetentionDays} 天 · V4 outcome {retentionStatus.impactBRetentionDays ?? 400} 天 · V3 仅审计{retentionStatus.signalProtectImpactAS === false ? "" : "，A/S 保留策略已停用"}
+                全局 retention: flow 保留 {retentionStatus.flowRetentionDays} 天 · signal 默认 {retentionStatus.signalRetentionDays} 天 · V4 outcome {retentionStatus.impactBRetentionDays ?? 400} 天 · V3 仅审计{retentionStatus.signalProtectImpactAS === false ? "" : "，A/S 保留策略已停用"}
               </p>
             ) : (
               <p className="mt-2 text-slate-500">retention: 后台维护中；详细统计不在页面加载链路执行。</p>
@@ -2359,7 +2337,7 @@ function LiquidityMapDeskPanel({ intelligence }) {
           <p className="text-[11px] uppercase tracking-[0.2em] text-cyan-300">Liquidity Map</p>
           <h4 className="mt-1 text-base font-bold text-white">流动性地图</h4>
           <p className="mt-1 text-xs leading-5 text-slate-400">
-            把吸收、扫流动性、假突破和失衡簇从事件流里抽出来，单独作为交易员的结构观察区。
+            单独观察承接、压制、主动买卖压力和强平相关样本；这些描述不确认账户身份或突破结构。
           </p>
         </div>
         <span className="rounded-full border border-slate-700 px-2 py-1 text-[11px] text-slate-200">
@@ -2443,6 +2421,7 @@ function TradeSetupsDeskPanel({ intelligence, onSelectSignal, selectedSignalId, 
           <p className="mt-1 text-xs leading-5 text-slate-400">
             只展示 Top 3 结构机会，和事件流分区显示；点击卡片会回到对应事件来源。
           </p>
+          <p className="mt-1 text-xs leading-5 text-slate-400">规则证据强度，不代表胜率或概率；估算价位需确认。</p>
         </div>
         <div className="grid grid-cols-2 gap-2 text-xs text-slate-300 md:grid-cols-3">
           <TradeSummaryPill label="Top Structures" tone="emerald" value={`${ideas.length}`} />
@@ -2490,16 +2469,20 @@ function TradeSetupsDeskPanel({ intelligence, onSelectSignal, selectedSignalId, 
                 </div>
                 <div className="mt-3 grid gap-2 text-xs text-slate-300 sm:grid-cols-2">
                   <TradeMetric label="Score" value={`${idea.score}/100`} />
-                  <TradeMetric label="Confidence" value={`${idea.confidence}%`} />
+                  <TradeMetric label="规则强度" value={`${idea.confidence}/100`} />
                   <TradeMetric label="Reason" value={idea.reasonTag} />
                   <TradeMetric label="Window" value={`${idea.windowSec}s`} />
                 </div>
                 {idea.pressureZoneLabel ? (
-                  <p className="mt-3 text-xs text-cyan-200">压力区 {idea.pressureZoneLabel}</p>
+                  <p className="mt-3 text-xs text-cyan-200">
+                    {idea.pressureZoneLabel.includes("估算参考风险带")
+                      ? idea.pressureZoneLabel
+                      : `估算参考风险带 ${idea.pressureZoneLabel} · 需确认`}
+                  </p>
                 ) : null}
                 <p className="mt-3 text-sm leading-6 text-slate-300">{idea.reason}</p>
                 {idea.riskBoundaryReason ? (
-                  <p className="mt-2 text-xs leading-5 text-slate-400">风险边界：{idea.riskBoundaryReason}</p>
+                  <p className="mt-2 text-xs leading-5 text-slate-400">估算风险边界（需确认）：{idea.riskBoundaryReason}</p>
                 ) : null}
                 <p className="mt-2 text-xs text-slate-500">点击后将回溯到来源 event，并高亮对应信号。</p>
               </button>
@@ -2522,7 +2505,7 @@ function RiskContextDeskPanel({ intelligence, summary }) {
           <p className="text-[11px] uppercase tracking-[0.2em] text-cyan-300">Risk Context</p>
           <h4 className="mt-1 text-base font-bold text-white">风险语境</h4>
           <p className="mt-1 text-xs leading-5 text-slate-400">
-            风险常驻可见，避免因为首屏事件太强把 no-trade 区和假突破风险忽略掉。
+            风险常驻可见，保留低响应、压制与 no-trade 区；完整突破失败另需连续价格路径验证。
           </p>
         </div>
         <span className={`rounded-full px-2 py-1 text-xs font-bold ${riskBadgeClass(riskContext.fakeBreakoutRisk)}`}>
@@ -2803,6 +2786,7 @@ const ContractEventTapeTable = memo(function ContractEventTapeTable({
                   {formatSignedBaseVolume(netVolume, item.symbol)}
                 </span>
                 <span className="mt-1 block text-[10px] text-slate-500">{formatPct(finiteNumber(item.dominance, 0) * 100)} dominance</span>
+                <span className="mt-1 block text-[10px] text-slate-500">净买卖差 = 主动买 − 主动卖</span>
               </TapeCell>
               <TapeCell>
                 <span className="font-mono font-semibold text-slate-200">
@@ -3011,16 +2995,17 @@ function eventRevisionKey(item = {}) {
 
 function LifecycleVolumeCell({ item, volumeLabel }) {
   const lifecycle = item?.eventLifecycle || {};
+  const savedInputs = normalizeSavedRatingEvidence(item?.impactEvidence ?? item?.finalEvent?.impactEvidence)?.assessmentInputs;
+  const displayLabel = item?.displayVolumeLabel || item?.finalEvent?.displayVolumeLabel || "展示量来源未记录";
   const hasLifecycleStats =
     lifecycle.latestWindowVolumeBtc !== null && lifecycle.latestWindowVolumeBtc !== undefined
     || lifecycle.peakWindowVolumeBtc !== null && lifecycle.peakWindowVolumeBtc !== undefined
     || lifecycle.uniqueTurnoverBtc !== null && lifecycle.uniqueTurnoverBtc !== undefined;
-  if (!hasLifecycleStats) {
-    return formatOptionalBaseVolume(item.displayVolumeBtc ?? item.totalVolumeBtc, item.symbol);
-  }
   return (
-    <span className="block min-w-[150px]" title={`${volumeLabel} · 生命周期窗口统计`}>
-      <span className="block text-slate-200">
+    <span className="block min-w-[150px]" title={`${volumeLabel} · ${displayLabel}`}>
+      <span className="block text-slate-200">{formatOptionalBaseVolume(item.displayVolumeBtc ?? item.totalVolumeBtc, item.symbol)}</span>
+      <span className="block text-[10px] text-slate-400">展示量：{displayLabel}</span>
+      {hasLifecycleStats ? <><span className="block text-slate-200">
         最新 {formatOptionalBaseVolume(lifecycle.latestWindowVolumeBtc, item.symbol)}
       </span>
       <span className="block text-slate-400">
@@ -3030,6 +3015,9 @@ function LifecycleVolumeCell({ item, volumeLabel }) {
         {lifecycle.uniqueTurnoverAvailable && lifecycle.uniqueTurnoverBtc !== null
           ? `真实换手 ${formatOptionalBaseVolume(lifecycle.uniqueTurnoverBtc, item.symbol)}`
           : "真实换手 N/A · 峰值窗口为回退"}
+      </span></> : null}
+      <span className="block text-[10px] text-cyan-300">
+        {savedInputs ? `评级 episode：${savedNativeVolume(savedInputs.totalVolumeNative, savedInputs.nativeUnit)} · ${savedVolumeBasis(savedInputs.volumeBasis)}` : "评级 episode：历史输入未记录"}
       </span>
     </span>
   );
@@ -3503,13 +3491,13 @@ function InstitutionalAnalysisTerminalPanel({ intelligence }) {
                 <span className="text-xs text-slate-500">{noTradeZones.length} zones</span>
               </div>
               <div className="mt-4 grid gap-2 text-xs text-slate-300 md:grid-cols-2">
-                <TradeMetric label="假突破风险" value={riskContext.fakeBreakoutRisk ? `${riskContext.fakeBreakoutRisk} RISK` : "LOW RISK"} />
+                <TradeMetric label="低响应与压制风险" value={riskContext.fakeBreakoutRisk ? `${riskContext.fakeBreakoutRisk} RISK` : "LOW RISK"} />
                 <TradeMetric label="No-trade 区数量" value={`${noTradeZones.length}`} />
                 <TradeMetric label="保留信号" value={`${signalCompression.topSignalCount || 0}`} />
                 <TradeMetric label="被压缩候选" value={`${signalCompression.discardedCount || 0}`} />
               </div>
               <p className="mt-4 text-xs leading-6 text-slate-400">
-                这一页只负责告诉你哪里不该着急下判断。系统将高噪声、低响应和假突破风险明确隔离，避免污染主事件流。
+                此处观察高噪声、低响应和压制风险；只有实际记录事前边界、突破与收回过程，才能确认突破失败。
               </p>
             </article>
           </div>
@@ -3540,8 +3528,11 @@ function TradeMetric({ label, value }) {
   );
 }
 
-function ContractWhaleDetailModal({ signal, relatedSignals, summary, onClose }) {
+export function ContractWhaleDetailModal({ signal, relatedSignals, summary, onClose }) {
   const quantityUnit = baseAssetSymbol(signal.symbol);
+  const receiptAt = numberOrNull(signal.discordSentAt);
+  const eventAt = numberOrNull(signal.ts);
+  const receiptBeforeEvent = signal.discordSent === true && receiptAt > 0 && eventAt > 0 && receiptAt < eventAt;
   const signalExchanges = Array.isArray(signal.exchanges) ? signal.exchanges : [];
   const windowRows = [5, 15, 60].map((windowSec) => {
     const match = relatedSignals.find(
@@ -3609,6 +3600,11 @@ function ContractWhaleDetailModal({ signal, relatedSignals, summary, onClose }) 
           <main className="contract-detail-body" data-testid="contract-detail-body">
         <BehaviorEvidenceCard item={signal} />
         <ImpactV4Card item={signal} />
+
+        <DetailSection title="事件评级依据">
+          <DetailGrid rows={impactMaterialityRows(resolveImpactDisplay(signal))} />
+          <SavedRatingEvidenceDetails impact={resolveImpactDisplay(signal)} />
+        </DetailSection>
 
         <DetailSection title="基础信息">
           <DetailGrid
@@ -3868,6 +3864,7 @@ function ContractWhaleDetailModal({ signal, relatedSignals, summary, onClose }) 
             </div>
 
             <DetailSection title="Discord Gate">
+              {signal.discordSent === true && <p>{receiptBeforeEvent ? "关联通知记录早于此事件时间；时间未校准，无法确认包含当前评级。" : "仅有本地关联发送记录，是否包含当前评级及外部收件尚未核实。"}</p>}
               <DetailGrid
                 rows={[
                   ["事件重要性", `${resolveImpactDisplay(signal).impactGrade} · ${resolveImpactDisplay(signal).impactGradeState}`],
@@ -3875,8 +3872,8 @@ function ContractWhaleDetailModal({ signal, relatedSignals, summary, onClose }) 
                   ["推送原因", discordReasonLabel(signal)],
                   ["Gate Result", signal.discordEligible ? "可进入推送判断" : "仅展示"],
                   ["Would Send", signal.discordWouldSend ? "dry-run 会推送" : "不会推送"],
-                  ["Discord Sent", signal.discordSent ? "已推送" : "未推送"],
-                  ["Skip Reason", signal.discordSent ? "sent" : signal.discordReason],
+                  ["Discord Sent", signal.discordSent === true ? "关联通知有发送记录" : "发送状态未确认"],
+                  ["Skip Reason", signal.discordSent === true ? "关联通知有发送记录" : signal.discordReason],
                   ["多平台确认", signal.multiExchangeConfirmed ? "是" : "否"],
                   ["疑似强平", signal.liquidationSuspected ? "是" : "否"],
                   ["合并来源", signal.mergedFrom?.length ? signal.mergedFrom.join(", ") : "无"],
@@ -4167,8 +4164,8 @@ function ContractWhaleFilters({ filters, lockedSymbol, onChange }) {
       </FilterSelect>
       <FilterSelect label="Discord" value={filters.discord_sent} onChange={(value) => update("discord_sent", value)}>
         <option value="all">全部</option>
-        <option value="true">已推送</option>
-        <option value="false">未推送</option>
+        <option value="true">关联通知有发送记录</option>
+        <option value="false">未记录发送</option>
       </FilterSelect>
       <FilterSelect label="窗口" value={filters.window_sec} onChange={(value) => update("window_sec", value)}>
         <option value="all">全部</option>
@@ -4369,6 +4366,15 @@ function signalTypeLabel(type) {
 }
 
 function signalDisplayType(signal) {
+  const impact = signal && typeof signal === "object" ? resolveImpactDisplay(signal) : null;
+  if (impact?.isVolumeRating) return volumeRatingLabel(impact.impactGrade);
+  const behavior = impact?.impactEvidence?.behaviorRating;
+  if (behavior?.policyVersion === "btc_behavior_grade_v1") {
+    if (["C", "UNRATED"].includes(impact.impactGrade)) return "成交记录 · 行为待辨识";
+    return { persistent_buy_pressure: "持续主动买压", persistent_sell_pressure: "持续主动卖压",
+      downside_absorption: "下方承接候选", upside_suppression: "上方压制候选",
+      long_liquidation_cascade: "多头强平踩踏", short_squeeze: "空头挤压" }[behavior.behavior] || "行为待辨识";
+  }
   if (signal && typeof signal === "object") {
     const display = String(signal.displaySignalType || "").trim();
     if (display) return display;
@@ -4777,7 +4783,7 @@ function deriveDeskTradeIdeas(intelligence, summary) {
       actionTone: idea.directionBias,
       score: Math.round(Number(idea.score ?? 0)),
       confidence: Math.round(Number(idea.confidence ?? 0)),
-      confidenceText: `${String(idea.confidenceLabel || tradeConfidenceLabel(idea.confidence)).toUpperCase()} CONF`,
+      confidenceText: `${String(idea.confidenceLabel || tradeConfidenceLabel(idea.confidence)).toUpperCase()} 规则强度`,
       reasonTag: regimeTypeLabel(idea.regimeContext),
       windowSec: Number(idea.windowSec || 0),
       reason: idea.structureContext || idea.reason || "暂无结构备注",
@@ -4795,7 +4801,7 @@ function deriveDeskTradeIdeas(intelligence, summary) {
     actionTone: idea.action || idea.directionBias,
     score: Math.round(Number(idea.tradeScore ?? 0)),
     confidence: Math.round(Number(idea.confidence ?? 0)),
-    confidenceText: `${tradeConfidenceLabel(idea.confidence)} CONF`,
+    confidenceText: `${tradeConfidenceLabel(idea.confidence)} 规则强度`,
     reasonTag: regimeTypeLabel(idea.regimeContext),
     windowSec: Number(idea.windowSec || 0),
     reason: idea.rationale || "暂无结构备注",
@@ -5295,25 +5301,95 @@ function eventQualityBadge(item) {
   );
 }
 
+function volumeReasonLabel(reason) {
+  return {
+    volume_below_minimum_reference_quantity: "低于最低参考量",
+    volume_window_coverage_below_minimum: "活跃秒覆盖不足",
+    volume_window_gap_exceeds_limit: "窗口断流间隔过长",
+    volume_conflicting_duplicate_second: "重复秒桶存在冲突",
+    volume_source_direction_conflict: "源事件方向冲突",
+    volume_window_direction_conflict: "窗口与源事件方向冲突",
+    volume_window_incomplete: "累计窗口尚未完成",
+    volume_bucket_not_complete_utc_second: "秒桶未按完整 UTC 秒对齐",
+    volume_bucket_source_mismatch: "秒桶来源与目标市场不一致",
+    volume_bucket_invalid_quantity: "秒桶成交量数值无效",
+    volume_aggregate_nonfinite: "累计成交量数值无效",
+    volume_source_unsupported_symbol: "源事件币种不受支持",
+    volume_source_invalid_time_or_identity: "源事件时间或身份无效",
+    volume_source_readonly_required: "源事件未满足只读边界",
+    volume_source_perp_required: "源事件必须来自永续合约",
+    volume_source_quality_below_minimum_or_invalid: "源数据质量不足或无效",
+    volume_source_invalid_quantity: "源事件成交量数值无效",
+    volume_source_native_unit_mismatch: "源事件原币单位不一致",
+    volume_rows_after_cutoff_ignored: "已排除截止时间后的数据",
+    volume_timeframe_thresholds_met: "达到成交量周期粗估参考门槛",
+    volume_read_unavailable: "成交量读取暂不可用",
+    volume_read_budget_exceeded: "成交量读取超时",
+    below_minimum_reference_volume: "低于最低参考量",
+    below_minimum_reference: "低于最低参考量",
+    insufficient_active_seconds: "活跃秒覆盖不足",
+    insufficient_coverage: "窗口覆盖不足",
+    window_gap_exceeded: "窗口断流间隔过长",
+    direction_conflict: "窗口与源事件方向冲突",
+    conflicting_duplicate_bucket: "重复秒桶存在冲突",
+    incomplete_window: "累计窗口尚未完成",
+    source_quality_insufficient: "源数据质量不足",
+    non_finite_quantity: "成交量数值无效",
+  }[reason] || reason;
+}
+
+function volumeRatingReasonText(impact) {
+  const volume = impact.impactEvidence?.volumeRating;
+  if (!volume || volume.grade !== null) return "量能证据不可用或不一致";
+  return volume.reasonCodes.map(volumeReasonLabel).join("；") || "量能证据不足";
+}
+
 function impactNormalizationBadge(item) {
   const impact = resolveImpactDisplay(item);
+  if (impact.isVolumeRating) {
+    const volume = impact.impactEvidence?.volumeRating;
+    return <span className="contract-impact-badge block">
+      <span className={`block text-xs font-bold ${signalLevelClass(impact.signalLevel)}`}>
+        {impact.impactGrade === "UNRATED" ? "量能未评级" : `量能评级 ${impact.impactGrade}`}
+      </span>
+      <span className="block text-[10px] text-cyan-300">{volumeRatingTimeframe(impact.impactGrade)} · 粗估</span>
+      {impact.impactGrade !== "UNRATED" ? <>
+        <span className="block text-[10px] text-slate-400">{volume.selectedWindowSec / 60}min 累计 · Binance 永续</span>
+        <span className="block text-[10px] text-slate-400">总量 {savedNativeVolume(volume.totalVolumeBase, volume.symbol)}</span>
+        <span className="block text-[10px] text-slate-400">绝对净差 {savedNativeVolume(volume.absNetVolumeBase, volume.symbol)}</span>
+      </> : <span className="block text-[10px] text-amber-300">{volumeRatingReasonText(impact)}</span>}
+      {impact.impactGrade === "S" ? <span className="block text-[10px] text-amber-300">4h 候选 / 外推 · 尚未统计校准</span> : null}
+    </span>;
+  }
+  const behavior = impact.impactEvidence?.behaviorRating;
+  if (behavior?.policyVersion === "btc_behavior_grade_v1") {
+    const labels = { C: "普通成交记录 · 行为证据不足", B: "行为候选 · 等待独立确认", A: "行为已确认 · 公开成交证据", S: "行为增强 · 强市场影响证据" };
+    return <span className="contract-impact-badge block">
+      <span className={`block text-xs font-bold ${signalLevelClass(impact.signalLevel)}`}>{impact.impactGrade === "UNRATED" ? "行为未评级" : `行为评级 ${impact.impactGrade}`}</span>
+      <span className="block text-[10px] text-cyan-300">{labels[impact.impactGrade] || "证据待评估"}</span>
+      <span className="block text-[10px] text-slate-400">{Number.isFinite(behavior.qualifiedIndependentWindows) ? behavior.qualifiedIndependentWindows : "—"} 个独立合格窗口 · 截至事件当时</span>
+      <span className="block text-[10px] text-slate-500">匿名行为证据，不确认账户身份</span>
+    </span>;
+  }
   const forecast = multiHorizonImpactForItem(item);
-  const gradeState = String(impact.assessmentStatus || impact.impactGradeState || "pending").replaceAll("_", " ");
+  const assessment = impactAssessmentPresentation(impact);
+  const metricSummary = impactMetricSummary(impact);
+  const baselineSummary = impactBaselineSummary(impact);
   return (
     <span className="contract-impact-badge block">
       <span className={`block text-xs font-bold ${signalLevelClass(impact.signalLevel)}`}>
         {impact.impactGrade === "UNRATED" ? "事件未评级" : `事件重要性 ${impact.impactGrade}`}
       </span>
-      <span className="block text-[10px] font-semibold uppercase tracking-wide text-cyan-300">
-        {gradeState}
+      <span className="block text-[10px] font-semibold tracking-wide text-cyan-300">
+        {assessment}
       </span>
-      {impact.signalLabel ? <span className="block text-[10px] uppercase tracking-wide text-slate-400">{impact.signalLabel}</span> : null}
-      <span className="block text-[10px] text-slate-500">{impactMetricSummary(impact)}</span>
-      {forecast ? (
-        <span className="block text-[10px] text-slate-500">
-          预测诊断 · {forecast.maturityLevel || V4_STATE_LABELS[forecast.maturityState] || forecast.maturityState} · N={forecast.rawSampleCount ?? forecast.effectiveSampleCount ?? 0}
-        </span>
-      ) : null}
+      {impact.impactGrade !== "UNRATED" && impact.signalLabel ? <span className="block text-[10px] uppercase tracking-wide text-slate-400">{impact.signalLabel}</span> : null}
+      {baselineSummary ? <span className="block text-[10px] text-slate-500">{baselineSummary}</span> : null}
+      {metricSummary ? <span className="block text-[10px] text-slate-500">{metricSummary}</span> : null}
+      <span className="block text-[10px] text-slate-500">{impactMaterialitySummary(impact)}</span>
+      {impactLimitingReasons(impact) ? <span className="block text-[10px] text-amber-300">{impactLimitingReasons(impact)}</span> : null}
+      {nextTierSummary(impact.impactEvidence) ? <span className="block text-[10px] text-amber-300">{nextTierSummary(impact.impactEvidence)}</span> : null}
+      {forecast ? <span className="block text-[10px] text-amber-300">{forecastTimePolicyKnown(forecast) ? "预测样本外验证未完成" : "历史预测时间口径未核实"}</span> : null}
       <BehaviorCompactBadge item={item} />
     </span>
   );
@@ -5378,6 +5454,11 @@ const V4_SCENARIO_LABELS = {
 
 function multiHorizonImpactForItem(item) {
   return item?.multiHorizonImpact || item?.finalEvent?.multiHorizonImpact || null;
+}
+
+function forecastTimePolicyKnown(impact) {
+  return impact?.outcomeAvailabilityPolicy === "evaluated_by_event_v1"
+    && impact?.referenceAvailabilityPolicy === "received_by_event_v1";
 }
 
 const BEHAVIOR_EVIDENCE_LABELS = {
@@ -5501,13 +5582,34 @@ function BehaviorEvidenceCard({ item }) {
   );
 }
 
-function ImpactV4Card({ item }) {
+export function ImpactV4Card({ item }) {
   const impact = multiHorizonImpactForItem(item);
   if (!impact) {
     return (
       <DetailSection title="V4.2 预测诊断" className="mt-4">
         <p className="rounded-xl border border-slate-800 bg-slate-950/50 px-3 py-3 text-sm text-slate-500" data-testid="impact-v4-card-missing">
           V4.2 预测快照尚未生成
+        </p>
+      </DetailSection>
+    );
+  }
+  if (!forecastTimePolicyKnown(impact)) {
+    return (
+      <DetailSection title="V4.2 预测诊断" className="mt-4">
+        <p className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-3 text-sm text-amber-200" data-testid="impact-v4-card-unverified">
+          历史预测时间口径未核实，无法确认当时的数据是否可用；已隐藏预测数值。原始历史记录仍保留。
+        </p>
+      </DetailSection>
+    );
+  }
+  // Timing policy alone does not establish R8 out-of-sample validation.
+  // Keep closed until a separately reviewed validation contract is implemented.
+  const forecastDisplayValidated = false;
+  if (!forecastDisplayValidated) {
+    return (
+      <DetailSection title="V4.2 预测诊断" className="mt-4">
+        <p className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-3 text-sm text-amber-200" data-testid="impact-v4-card-unvalidated">
+          样本外验证未完成，预测数值暂不展示。时间口径标记不代表预测有效；原始历史记录仍保留。
         </p>
       </DetailSection>
     );
@@ -5534,6 +5636,7 @@ function ImpactV4Card({ item }) {
   return (
     <DetailSection title={`${versionLabel} 预测诊断`} className="mt-4">
       <div className="rounded-xl border border-violet-500/25 bg-violet-500/5 p-4" data-testid="impact-v4-card">
+        <p className="mb-2 text-xs text-amber-200">已按事件时间筛选；数据接收与持久化证据未完整，严格回放仍未验证。</p>
         <div className="grid gap-3 md:grid-cols-5">
           <ContractDetailMetric label="模型影响分数（非事件评级）" value={Number(impact.impactScore || 0).toFixed(0)} />
           <ContractDetailMetric label="主导周期" value={impact.dominantHorizon} />
@@ -5542,6 +5645,7 @@ function ImpactV4Card({ item }) {
           <ContractDetailMetric label="预测来源" value={`${impact.predictionSource || "model_estimate"} · 模型 ${(Number(impact.modelWeight || 0) * 100).toFixed(0)}% / 样本 ${(Number(impact.sampleWeight || 0) * 100).toFixed(0)}%`} />
           <ContractDetailMetric label="基线层级" value={impact.baselineLevel} />
         </div>
+        <p className="mt-2 text-xs text-amber-300">方向、延续与结构概率为未校准的观察估计，不代表胜率、样本外验证或实盘收益。</p>
         <div className="mt-4 grid gap-3 lg:grid-cols-2">
           <div className="rounded-lg border border-slate-800 bg-slate-950/45 p-3">
             <p className="text-xs font-bold text-violet-200">① 异常强度</p>
@@ -5572,7 +5676,7 @@ function ImpactV4Card({ item }) {
         <div className="mt-3 overflow-x-auto">
           <p className="mb-2 text-xs font-bold text-violet-200">③ 多周期影响</p>
           <div className="grid min-w-[980px] grid-cols-10 gap-2 text-xs text-slate-300">
-            {["周期 / N", "净中位", "P25", "P75", "MFE", "MAE", "延续率", "结构突破", "预期价格", "回退层级"].map((header) => <span key={header} className="font-semibold text-violet-200">{header}</span>)}
+            {["周期 / N", "估算净中位", "P25", "P75", "MFE", "MAE", "延续估计", "结构突破估计", "预期价格", "回退层级"].map((header) => <span key={header} className="font-semibold text-violet-200">{header}</span>)}
             {impact.horizons.map((horizon) => (
               <div className="contents" key={horizon.horizon}>
                 <span>{horizon.horizon} · N={horizon.rawSampleCount ?? horizon.sampleCount}<small className="block text-slate-500">有效N={Number(horizon.effectiveSampleCount || 0).toFixed(1)} · 模型 {(Number(horizon.modelWeight || 0) * 100).toFixed(0)}%</small></span>
@@ -5595,7 +5699,7 @@ function ImpactV4Card({ item }) {
             <span>参考价 {formatPrice(plan.referencePrice)}</span>
             <span>确认价 {formatPrice(plan.confirmationPrice)}</span>
             <span>失效价 {formatPrice(plan.invalidationPrice)}</span>
-            <span>事件区 {formatPrice(plan.eventLow)} – {formatPrice(plan.eventHigh)}</span>
+            <span>事件区：未提供可靠高低价</span>
             <span>OI条件 {plan.confirmationOiCondition || "—"}</span>
             <span>流条件 {plan.confirmationFlowCondition || "—"}</span>
           </div>
@@ -5621,7 +5725,7 @@ function ImpactV4Card({ item }) {
 }
 
 function resolveImpactDisplay(item) {
-  const impactScore = numberOrNull(item?.impactScore ?? item?.finalEvent?.impactScore ?? item?.dynamicMultiple);
+  const impactScore = numberOrNull(item?.impactScore ?? item?.finalEvent?.impactScore);
   const zScore = numberOrNull(
     item?.zScore ??
       item?.impactZScore ??
@@ -5665,18 +5769,24 @@ function resolveImpactDisplay(item) {
   const rawGrade = String(
     item?.impactGrade ?? item?.finalEvent?.impactGrade ?? item?.impactLevel ?? item?.finalEvent?.impactLevel ?? "",
   ).toUpperCase();
+  const impactGradeVersion = item?.impactGradeVersion ?? item?.finalEvent?.impactGradeVersion ?? null;
+  const rawImpactEvidence = item?.impactEvidence ?? item?.finalEvent?.impactEvidence;
+  const impactEvidence = normalizeSavedRatingEvidence(rawImpactEvidence, isVolumeRatingSnapshot(impactGradeVersion, rawImpactEvidence));
+  const isVolumeRating = isVolumeRatingSnapshot(impactGradeVersion, rawImpactEvidence);
   const gradeUnavailable = !["S", "A", "B", "C"].includes(rawGrade)
+    || isVolumeRating && !volumeRatingMatchesGrade(impactGradeVersion, impactEvidence, rawGrade, item?.symbol || item?.finalEvent?.symbol || "BTC", item)
     || !(impactGradeState === "confirmed" && assessmentStatus === "graded"
       || impactGradeState === "provisional" && assessmentStatus === "assessment_pending");
   const impactLevel = gradeUnavailable ? "UNRATED" : rawGrade;
   const signalLevel = String(
     gradeUnavailable
       ? "N/A"
+      : isVolumeRating ? deriveSignalLevelFromImpact(impactLevel)
       : item?.signalLevel ??
           item?.finalEvent?.signalLevel ??
           deriveSignalLevelFromImpact(impactLevel),
   ).toUpperCase();
-  const signalLabel = String(
+  const signalLabel = isVolumeRating ? volumeRatingLabel(impactLevel) : String(
     gradeUnavailable
       ? unavailableImpactLabel(impactReasonCodes[0])
       : item?.signalLabel ??
@@ -5698,9 +5808,10 @@ function resolveImpactDisplay(item) {
     impactGrade: impactLevel,
     impactGradeState,
     assessmentStatus,
-    impactGradeVersion: item?.impactGradeVersion ?? item?.finalEvent?.impactGradeVersion ?? null,
+    impactGradeVersion,
     impactReasonCodes,
-    impactEvidence: item?.impactEvidence ?? item?.finalEvent?.impactEvidence ?? null,
+    impactEvidence,
+    isVolumeRating,
     relativeRank: numberOrNull(item?.relativeRank ?? item?.finalEvent?.relativeRank),
     signalLevel,
     signalLabel,
@@ -5718,19 +5829,291 @@ function unavailableImpactLabel(reason) {
   return "RATING UNAVAILABLE";
 }
 
-function impactMetricSummary(impact) {
-  if (impact.assessmentStatus !== "graded") {
-    if (impact.impactReasonCodes?.[0] === "v3_assessment_unavailable") return "assessment pending";
-    if (impact.impactReasonCodes?.[0] === "v3_assessment_failed") return "assessment error";
-    if (impact.impactReasonCodes?.[0] === "evidence_missing") return "evidence missing";
-    if (impact.impactReasonCodes?.[0] === "baseline_warming_up") return "baseline warming up";
-    if (impact.impactReasonCodes?.[0] === "historical_baseline_unavailable") return "historical baseline unavailable";
-    if (impact.assessmentStatus === "baseline_insufficient") return "baseline insufficient";
-    return impact.assessmentStatus.replaceAll("_", " ");
+function impactAssessmentPresentation(impact) {
+  if (impact.isVolumeRating) return impact.impactGrade === "UNRATED" ? volumeRatingReasonText(impact) : `${volumeRatingTimeframe(impact.impactGrade)} · 粗估`;
+  const reasons = new Set(impact.impactReasonCodes || []);
+  const baselineSampleCount = numberOrNull(impact.impactEvidence?.baselineSampleCount);
+  const requiredSamples = numberOrNull(impact.impactEvidence?.baselineContext?.requiredSamples);
+  const tailRequiredSamples = numberOrNull(impact.impactEvidence?.tailRequiredSamples);
+  if (impact.impactGrade !== "UNRATED" && impact.impactGradeState === "confirmed" && impact.assessmentStatus === "graded") {
+    return "已确认";
   }
+  if (impact.impactGrade !== "UNRATED" && impact.impactGradeState === "provisional") {
+    if (reasons.has("tail_sample_support_insufficient") && baselineSampleCount !== null && tailRequiredSamples !== null) {
+      return `初评 · 尾部样本 ${formatSampleCount(baselineSampleCount)}/${formatSampleCount(tailRequiredSamples)}`;
+    }
+    if (reasons.has("provisional_pending_s_hard_evidence")) {
+      return "初评 · 等待 S 级硬证据";
+    }
+    return "初评";
+  }
+  if (reasons.has("v3_assessment_failed") || impact.assessmentStatus === "assessment_failed") return "评级异常";
+  if (reasons.has("historical_baseline_unavailable") || impact.assessmentStatus === "historical_baseline_unavailable") return "历史基线不足";
+  if (reasons.has("baseline_warming_up")) return "样本积累中";
+  if (reasons.has("evidence_missing") || impact.assessmentStatus === "evidence_missing") return "数据不足";
+  if (reasons.has("v3_assessment_unavailable") || impact.assessmentStatus === "assessment_pending") return "等待评估";
+  if (impact.assessmentStatus === "baseline_insufficient") {
+    return baselineSampleCount !== null && requiredSamples !== null ? "样本积累中" : "数据不足";
+  }
+  return "数据不足";
+}
+
+function impactBaselineSummary(impact) {
+  const evidence = impact.impactEvidence;
+  const baselineSampleCount = numberOrNull(evidence?.baselineSampleCount);
+  const requiredSamples = numberOrNull(evidence?.baselineContext?.requiredSamples);
+  const windowSec = numberOrNull(evidence?.baselineContext?.windowSec);
+  if (baselineSampleCount === null || requiredSamples === null || windowSec === null) return "";
+  return `基线 ${formatSampleCount(baselineSampleCount)}/${formatSampleCount(requiredSamples)} · ${formatImpactWindow(windowSec)}`;
+}
+
+function impactMaterialitySummary(impact) {
+  if (impact.isVolumeRating) return "Binance 永续累计量与净差 · 粗估";
+  const policy = impact.impactEvidence?.materialityPolicy;
+  if (!policy?.policyVersion || !policy?.symbol) {
+    return impact.impactGrade === "UNRATED" ? "资金门槛待评估" : "历史规则 · 未记录资金门槛";
+  }
+  return `${policy.symbol} 独立资金门槛`;
+}
+
+function impactLimitingReasons(impact) {
+  const labels = {
+    c_below_materiality_floor: "资金量未达 B 级",
+    c_below_percentile_floor: "历史分位未达 B 级",
+    c_below_robust_z_floor: "异常程度未达 B 级",
+    c_price_confirmation_missing: "价格或方向流确认不足",
+    market_evidence_quality_insufficient: "市场数据质量不足",
+    confirmed_sources_insufficient: "有效来源不足",
+    price_response_missing: "缺少价格反应数据",
+  };
+  return (impact.impactReasonCodes || []).map((reason) => labels[reason]).filter(Boolean).join(" · ");
+}
+
+function impactMaterialityRows(impact) {
+  if (impact.isVolumeRating) return [
+    ["评级口径", "量能评级 / 粗估"],
+    ["规则版本", impact.impactEvidence?.volumeRating?.policyVersion || "量能证据不可用"],
+    ["事件当时主评级", volumeRatingLabel(impact.impactGrade)],
+    ["评级条件", "只投影服务端保存的量能决定；5min 与 15min 窗口不相加，周期表示量级参照。"],
+  ];
+  const policy = impact.impactEvidence?.materialityPolicy;
+  const rows = [["资金规则", impactMaterialitySummary(impact)]];
+  if (policy?.policyVersion && policy?.symbol) {
+    const amount = (value) => Number.isFinite(value) ? formatUsd(value) : "未记录";
+    const threshold = (native, usd) => {
+      if (policy.nativeBtcFallback === false) return amount(usd);
+      if (policy.nativeBtcFallback === true && Number.isFinite(native)) return `${savedNativeVolume(native, policy.symbol)} 或 ${amount(usd)}`;
+      return `${amount(usd)} · 原币分支未记录`;
+    };
+    rows.push(
+      ["规则版本", policy.policyVersion],
+      ["评级事件金额", amount(policy.totalNotionalUsd)],
+      ["B 级资金门槛", threshold(policy.bMinEventVolumeNative, policy.bMinEventNotionalUsd)],
+      ["A 级资金门槛", threshold(policy.aMinEventVolumeNative, policy.aMinEventNotionalUsd)],
+      ["S 级真实强平门槛", threshold(policy.sMinLiveLiquidationNative, policy.sMinLiveLiquidationNotionalUsd)],
+      ["S 级真实去重换手门槛", threshold(policy.sMinUniqueTurnoverNative, policy.sMinUniqueTurnoverNotionalUsd)],
+      ["金额口径", policy.nativeBtcFallback === true ? "美元金额或 BTC 原币门槛" : policy.nativeBtcFallback === false ? "仅美元金额" : "资金替代口径未记录"],
+    );
+  }
+  rows.push(["当前限制因素", impactLimitingReasons(impact) || "见历史基线、数据质量与确认状态"]);
+  rows.push(["评级条件", "资金门槛需同时满足历史异常、数据质量与价格或方向流确认；S 级还需真实强平或去重换手证据。"]);
+  return rows;
+}
+
+const RATING_CHECK_LABELS = {
+  baseline_samples: "基线样本", tail_samples: "确认尾部样本", robust_percentile: "历史分位", robust_z: "Robust Z", robust_z_present: "有效 Robust Z",
+  data_quality: "数据质量", confirmed_sources: "确认来源", market_evidence: "市场证据",
+  price_response_present: "价格响应数据", materiality_or: "资金原币或美元门槛",
+  price_or_directional_flow: "方向流或价格确认", s_hard_evidence_or: "S 级硬证据替代条件",
+  event_volume_native: "事件原币量（资金替代分支）", event_notional_usd: "事件金额（资金替代分支）",
+  live_liquidation_native: "真实强平原币量（替代分支）", live_liquidation_usd: "真实强平金额（替代分支）",
+  unique_turnover_native: "去重换手原币量（替代分支）", unique_turnover_usd: "去重换手金额（替代分支）",
+};
+
+function savedNumber(value) {
+  return Number.isFinite(value) ? value.toLocaleString("zh-CN", { maximumFractionDigits: 6 }) : "未记录";
+}
+
+function savedNativeVolume(value, unit) {
+  return `${savedNumber(value)} ${unit || "原币（单位未记录）"}`;
+}
+
+function savedVolumeBasis(value) {
+  return value === "raw_deduplicated" ? "原始去重" : value === "peak_fallback" ? "峰值回退" : "量口径未记录";
+}
+
+function savedCheckValue(check) {
+  if (check.unit === "OR") return savedCheckBasis(check.basis) || "组合条件未记录";
+  const unit = check.unit ? ` ${check.unit}` : "";
+  return `${savedNumber(check.actual)} / ${check.threshold === null ? "未记录" : `≥${savedNumber(check.threshold)}`}${unit}`;
+}
+
+function savedCheckBasis(basis) {
+  if (!basis) return "";
+  const labels = {
+    native_btc: "BTC 原币门槛满足", usd: "美元门槛满足", price_response: "价格响应满足条件",
+    directional_flow: "方向流满足替代条件", neither: "替代分支均未满足", unavailable: "替代分支未确认",
+    live_liquidation_native_btc: "真实强平 BTC 门槛满足", unique_turnover_native_btc: "去重换手 BTC 门槛满足",
+    live_liquidation_usd: "真实强平美元门槛满足", unique_turnover_usd: "去重换手美元门槛满足",
+    valid_positive_totals_and_finite_net: "总量、金额与净流输入有效",
+    observed_finite_nonnegative_price: "已保存有限价格响应",
+    finite_baseline_z_required: "S 级无 Z 门槛，仍需有效基线 Z",
+    alternative_branch: "OR 替代分支，不单独作为缺项",
+  };
+  return basis.split("+").map((part) => labels[part] || part).join("；");
+}
+
+function savedSources(sources, emptyLabel) {
+  return sources === null ? "未记录" : sources.length ? sources.join("、") : emptyLabel;
+}
+
+function nextTierSummary(evidence) {
+  const next = evidence?.nextTierMissing;
+  if (!next) return "";
+  if (!next.checks.length) return `距 ${next.grade}：缺项未记录`;
+  return `距 ${next.grade} 缺：${next.checks.map((check) => `${RATING_CHECK_LABELS[check.code] || check.code} ${savedCheckValue(check)}${check.passed === null ? "（未确认）" : ""}`).join("；")}`;
+}
+
+function SavedRatingEvidenceDetails({ impact }) {
+  const evidence = impact.impactEvidence;
+  const behavior = evidence?.behaviorRating;
+  if (impact.isVolumeRating) {
+    const volume = evidence?.volumeRating;
+    return <div className="mt-4 space-y-3" data-testid="saved-rating-evidence">
+      <h4 className="text-cyan-200">量能主评级依据</h4>
+      <p className="text-xs text-slate-300">C = 1–5m；B = 15m；A = 1h；S = 4h 候选 / 外推。全部为粗估，非统计校准、盈利概率或未来剩余波幅。</p>
+      <p className="text-xs text-amber-300">{impact.impactGrade === "UNRATED" ? volumeRatingReasonText(impact) : volumeRatingLabel(impact.impactGrade)}</p>
+      {volume ? <>
+        <DetailGrid rows={[
+          ["源事件", volume.sourceEventId || "未记录"],
+          ["累计窗口", volume.selectedWindowSec ? `${volume.selectedWindowSec / 60}min 累计` : "未匹配"],
+          ["累计总量", savedNativeVolume(volume.totalVolumeBase, volume.symbol)],
+          ["主动买卖净差", savedNativeVolume(volume.netVolumeBase, volume.symbol)],
+          ["绝对净差", savedNativeVolume(volume.absNetVolumeBase, volume.symbol)],
+          ["证据方向", { buy: "偏买", sell: "偏卖", neutral: "方向未明" }[volume.direction] || "方向未记录"],
+          ["数量口径", volume.quantityBasis || "未记录"],
+          ["源事件截止", volume.sourceCutoffMs === null ? "未记录" : formatDateTime(volume.sourceCutoffMs)],
+          ["实际评估 / 读取时间", volume.assessedAtMs === null ? "未记录" : formatDateTime(volume.assessedAtMs)],
+        ]} />
+        <p className="text-xs text-slate-400">实际读取时间不代表历史接收见证；聚合观察不能证明逐笔全集。周期是量级参照，不是持仓时长或执行许可。</p>
+        {volume.windows.map((window) => <details key={window.windowSec}>
+          <summary>{window.windowSec / 60}min 窗口 · {window.status === "graded" ? "已匹配（粗估）" : window.status === "unrated" ? "未匹配" : "不可用"}</summary>
+          <DetailGrid rows={[
+            ["窗口起止", `${window.startMs === null ? "未记录" : formatDateTime(window.startMs)} → ${window.endMs === null ? "未记录" : formatDateTime(window.endMs)}`],
+            ["主动买 / 主动卖", `${savedNativeVolume(window.buyBase, volume.symbol)} / ${savedNativeVolume(window.sellBase, volume.symbol)}`],
+            ["总量 / 净差", `${savedNativeVolume(window.totalBase, volume.symbol)} / ${savedNativeVolume(window.netBase, volume.symbol)}`],
+            ["活跃秒覆盖", `${savedNumber(window.observedSeconds)} / ${savedNumber(window.expectedSeconds)}`],
+            ["最大格点间隔", window.maxGapMs === null ? "未记录" : `${savedNumber(window.maxGapMs)}ms`],
+            ["窗口原因", window.reasonCodes.map(volumeReasonLabel).join("；") || "未记录"],
+          ]} />
+        </details>)}
+      </> : null}
+      {behavior ? <details><summary>原行为评级诊断</summary>
+        <DetailGrid rows={[
+          ["行为", behavior.behavior || "未记录"], ["行为过程", behavior.processState || "未记录"],
+          ["独立合格窗口", savedNumber(behavior.qualifiedIndependentWindows)],
+          ["旧市场重要性诊断", behavior.marketImpactGrade || "未记录"],
+        ]} />
+        <p className="text-xs text-slate-400">行为证据独立保留，不决定新版量能主字母；匿名成交不识别具体账户。</p>
+      </details> : null}
+      <details><summary>原市场评级诊断</summary>
+        <DetailGrid rows={impactMaterialityRows({ ...impact, isVolumeRating: false })} />
+        <SavedRatingEvidenceDetails impact={{ ...impact, isVolumeRating: false, impactEvidence: { ...evidence, behaviorRating: null } }} />
+      </details>
+    </div>;
+  }
+  if (behavior?.policyVersion === "btc_behavior_grade_v1") {
+    return <div className="mt-4 space-y-3" data-testid="saved-rating-evidence">
+      <h4 className="text-cyan-200">行为主评级依据</h4>
+      <p className="text-xs text-slate-300">C 成交记录；B 合格行为候选；A 独立窗口确认；S 行为增强且具备强市场影响证据。</p>
+      <DetailGrid rows={[
+        ["事件当时行为评级", impact.impactGrade],
+        ["独立合格窗口", Number.isFinite(behavior.qualifiedIndependentWindows) ? String(behavior.qualifiedIndependentWindows) : "未记录"],
+        ["长窗合格分钟", Number.isFinite(behavior.closedMinuteBins) ? String(behavior.closedMinuteBins) : "未记录"],
+        ["判断截止", Number.isFinite(behavior.causalCutoffMs) ? formatDateTime(behavior.causalCutoffMs) : "未记录"],
+        ["历史上下文", behavior.contextTruncated ? "已达到读取上限，仅使用已加载证据" : "按事件截止读取"],
+      ]} />
+      <p className="text-xs text-amber-300">金额与旧市场重要性不能单独确认行为；此处为事件时点快照，当前反转或失效另见行为过程。</p>
+      <details><summary>旧市场重要性诊断 {behavior.marketImpactGrade || "未记录"}</summary><p className="text-xs text-slate-400">用于解释市场异常程度，B/A 由行为证据决定；S 另要求同期已确认的极值影响。匿名成交不识别具体主力账户。</p></details>
+    </div>;
+  }
+  const inputs = evidence?.assessmentInputs;
+  const tail = evidence?.tailSupport;
+  const shadow = evidence?.shadowAssessment;
+  const checkGroups = evidence?.gradeChecks || [];
+  const status = (passed) => passed === true ? "通过" : passed === false ? "未通过" : "未确认";
+  const time = (ms) => ms === null ? "未记录" : formatDateTime(ms);
+  return (
+    <div className="mt-4 space-y-4" data-testid="saved-rating-evidence">
+      <div className="border border-slate-700/60 bg-slate-950/40 p-3">
+        <p className="mb-2 text-xs font-semibold text-cyan-200">保存的评级输入 · 与展示量、净买卖差分别解释</p>
+        {inputs ? <DetailGrid rows={[
+          ["评级 episode 起止", `${time(inputs.episodeStartMs)} → ${time(inputs.episodeEndMs)}`],
+          ["评级 episode 总量", savedNativeVolume(inputs.totalVolumeNative, inputs.nativeUnit)],
+          ["评级 episode 净量", savedNativeVolume(inputs.netVolumeNative, inputs.nativeUnit)],
+          ["评级 episode 金额", inputs.totalNotionalUsd === null ? "未记录" : `${formatUsd(inputs.totalNotionalUsd)} · ${savedNumber(inputs.totalNotionalUsd)} USD`],
+          ["评级量口径", savedVolumeBasis(inputs.volumeBasis)],
+          ["方向流替代评分", `${savedNumber(inputs.directionalFlowScore)} / ${inputs.directionalFlowScoreThreshold === null ? "未记录" : `≥${savedNumber(inputs.directionalFlowScoreThreshold)}`}`],
+          ["净量 / 总量替代比（0–1）", `${savedNumber(inputs.netDominanceRatio)} / ${inputs.netDominanceThreshold === null ? "未记录" : `≥${savedNumber(inputs.netDominanceThreshold)}`}`],
+          ["有效来源", savedSources(inputs.eligibleSources, "无有效来源")],
+          ["确认来源 / 要求", `${savedSources(inputs.confirmedSources, "无确认来源")} / ${savedNumber(inputs.requiredSourceCount)} 个`],
+          ["保存的真实强平量", `${savedNativeVolume(evidence.liveLiquidationBtc, inputs.nativeUnit)} · ${Number.isFinite(evidence.liveLiquidationNotionalUsd) ? formatUsd(evidence.liveLiquidationNotionalUsd) : "美元金额未记录"}`],
+          ["保存的真实去重换手量", `${savedNativeVolume(evidence.uniqueTurnoverBtc, inputs.nativeUnit)} · ${Number.isFinite(evidence.uniqueTurnoverNotionalUsd) ? formatUsd(evidence.uniqueTurnoverNotionalUsd) : "美元金额未记录"}`],
+        ]} /> : <p className="text-xs text-amber-300">历史输入未记录；不能用展示量或当前配置补齐评级 episode。</p>}
+        <p className="mt-2 text-[11px] text-slate-400">成交异常 {evidence?.flowAnomalyScore === null || evidence?.flowAnomalyScore === undefined ? "未记录" : `${savedNumber(evidence.flowAnomalyScore)}/100`} · 市场影响 {evidence?.marketImpactScore === null || evidence?.marketImpactScore === undefined ? "未记录" : `${savedNumber(evidence.marketImpactScore)}/100`} · 双轴为诊断分，不代表胜率。</p>
+      </div>
+      <div className="border border-slate-700/60 bg-slate-950/40 p-3">
+        <p className="mb-2 text-xs font-semibold text-cyan-200">逐级检查 · 实际值 / 保存门槛</p>
+        {checkGroups.length ? checkGroups.map((group) => <div className="mb-3 last:mb-0" key={group.grade}>
+          <p className="mb-1 text-xs text-slate-200">{group.grade} 级 · {status(group.eligible)}</p>
+          <DetailGrid rows={group.checks.map((check) => [RATING_CHECK_LABELS[check.code] || check.code,
+            `${status(check.passed)} · ${savedCheckValue(check)}${check.unit !== "OR" && check.basis ? ` · ${savedCheckBasis(check.basis)}` : ""}`])} />
+        </div>) : <p className="text-xs text-amber-300">逐级检查未记录，不能推测历史门槛。</p>}
+        <p className="mt-2 text-xs text-amber-300">{nextTierSummary(evidence) || "下一等级缺项未记录"}</p>
+        <p className="mt-2 text-[11px] text-slate-500">OR 分支以保存的组合判定为准；主字母与状态始终来自存储评级。</p>
+      </div>
+      <div className="border border-slate-700/60 bg-slate-950/40 p-3">
+        <p className="mb-2 text-xs font-semibold text-cyan-200">长窗口尾部样本容量</p>
+        {tail ? <>
+          <p className="text-xs text-slate-300">实际样本 {savedNumber(tail.baselineSampleCount)} · 最大窗口样本 {savedNumber(tail.maxWindowSamples)}</p>
+          <p className="mt-1 text-[11px] text-slate-400">有效回看 {savedNumber(tail.effectiveLookbackDays)} 天 · 保留 {savedNumber(tail.retainedDays)} 天 · 窗口 {tail.windowSec === null ? "未记录" : formatImpactWindow(tail.windowSec)}</p>
+          {tail.tiers.map((tier) => <p className="mt-2 text-xs text-amber-300" key={tier.grade}>{tier.grade} 级尾部目标 {savedNumber(tier.targetTailSamples)} · {tier.reachable === false ? "当前容量不可达" : tier.reachable === true ? "当前容量可达" : "可达性未记录"}{tier.reasonCode ? ` · ${tier.reasonCode}` : ""}</p>)}
+          <p className="mt-2 text-[11px] text-slate-500">容量诊断不降低原确认要求。</p>
+        </> : <p className="text-xs text-amber-300">历史尾部容量未记录。</p>}
+      </div>
+      {shadow ? <div className="border border-amber-500/30 bg-amber-500/5 p-3" data-testid="rating-shadow-assessment">
+        <p className="mb-2 text-xs font-semibold text-amber-200">影子研究 · 不用于推送</p>
+        <p className="mb-2 text-[11px] text-slate-400">独立候选，不改变主评级、确认状态或通知资格。</p>
+        <DetailGrid rows={[
+          ["影子版本 / 状态", `${shadow.version || "未记录"} · ${shadow.status}`],
+          ["候选结果", shadow.status === "evaluated" && shadow.candidateGrade ? `候选 ${shadow.candidateGrade} · ${shadow.candidateState || "未记录"} · ${shadow.candidateStatus || "未记录"}` : "候选未生成"],
+          ["A 级 Z 候选", `主规则 A Z ${savedNumber(shadow.currentAMinRobustZ)} → 候选 A Z ${savedNumber(shadow.candidateAMinRobustZ)}`],
+          ["经验分位 / Z", `${savedNumber(shadow.aMinRobustPercentile)}% / ${savedNumber(shadow.quantileRobustZ)}`],
+          ["来源窗口 / profile", `${shadow.sourceWindowSec === null ? "未记录" : formatImpactWindow(shadow.sourceWindowSec)} · ${shadow.sourceThresholdProfile || "未记录"}`],
+          ["因果截止", time(shadow.causalCutoffMs)],
+          ["影子基线样本 / 要求", `${savedNumber(shadow.baselineSampleCount)} / ${savedNumber(shadow.requiredBaselineSamples)}`],
+          ["影子原因", shadow.reasonCodes.length ? shadow.reasonCodes.join(" · ") : "未记录"],
+          ["上线许可", `promotionAllowed=${shadow.promotionAllowed === null ? "未记录" : shadow.promotionAllowed} · 仅展示`],
+        ]} />
+      </div> : null}
+    </div>
+  );
+}
+
+function formatSampleCount(value) {
+  return Math.max(0, Math.trunc(value)).toLocaleString("zh-CN");
+}
+
+function formatImpactWindow(windowSec) {
+  if (windowSec >= 3_600 && windowSec % 3_600 === 0) return `${windowSec / 3_600} 小时`;
+  if (windowSec >= 60 && windowSec % 60 === 0) return `${windowSec / 60} 分钟`;
+  return `${formatSampleCount(windowSec)} 秒`;
+}
+
+function impactMetricSummary(impact) {
   const parts = [];
   if (impact.impactScore !== null) {
-    parts.push(`${impact.impactScore.toFixed(2)}x`);
+    parts.push(`诊断分 ${formatImpactDiagnosticScore(impact.impactScore)}`);
   }
   if (impact.zScore !== null) {
     parts.push(`z ${impact.zScore.toFixed(2)}`);
@@ -5739,17 +6122,21 @@ function impactMetricSummary(impact) {
     parts.push(formatPercentile(impact.percentile));
   }
   if (impact.impactEvidence?.flowAnomalyScore != null) {
-    parts.push(`flow ${Number(impact.impactEvidence.flowAnomalyScore).toFixed(0)}`);
+    parts.push(`成交异常 ${Number(impact.impactEvidence.flowAnomalyScore).toFixed(0)}/100`);
   }
   if (impact.impactEvidence?.marketImpactScore != null) {
-    parts.push(`impact ${Number(impact.impactEvidence.marketImpactScore).toFixed(0)}`);
+    parts.push(`市场影响 ${Number(impact.impactEvidence.marketImpactScore).toFixed(0)}/100`);
   }
-  return parts.join(" · ") || "impact pending";
+  return parts.join(" · ");
 }
 
 function impactScoreLabel(signal) {
   const impact = resolveImpactDisplay(signal);
-  return impact.impactScore === null ? "—" : `${impact.impactScore.toFixed(2)}x`;
+  return impact.impactScore === null ? "—" : `诊断分 ${formatImpactDiagnosticScore(impact.impactScore)}`;
+}
+
+function formatImpactDiagnosticScore(value) {
+  return value >= 0 && value <= 1 ? `${Math.round(value * 100)}/100` : `${value.toFixed(2)}（历史诊断值）`;
 }
 
 function impactZScoreLabel(signal) {
@@ -5971,13 +6358,13 @@ function biasText(value) {
 }
 
 function discordStatus(item) {
-  if (item.discordSent) return "已推";
-  if (item.discordEligible) return "待推";
-  return "未推";
+  if (item.discordSent === true) return "关联通知有发送记录";
+  return "发送状态未确认";
 }
 
 function discordImpactLabel(item) {
   const impact = resolveImpactDisplay(item);
+  if (impact.isVolumeRating) return volumeRatingLabel(impact.impactGrade);
   return `${impact.impactLevel} / ${impact.signalLevel}`;
 }
 
@@ -6001,7 +6388,7 @@ function discordReasonLabel(item) {
     return "观察层不推送";
   }
   if (reason === "dry_run") return "dry-run 会推送";
-  if (reason === "sent") return "已推送";
+  if (reason === "sent") return item?.discordSent === true ? "关联通知有发送记录" : "发送状态未确认";
   return reason || "N/A";
 }
 

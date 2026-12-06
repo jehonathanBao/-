@@ -25,10 +25,20 @@ export async function fetchSignalsSnapshot() {
         fetchedAtMs,
       },
       runtime,
+      delivery: deliveryFromPayload(response.data),
     };
   } catch (error) {
     return errorSnapshot(requestErrorCode(error), fetchedAtMs);
   }
+}
+
+export function deliveryFromPayload(payload) {
+  const value = payload?.delivery;
+  if (!value || typeof value !== "object" || !["guarded", "legacy"].includes(value.mode)) return null;
+  if (!["initializing", "blocked", "ready", "not_active"].includes(value.status)) return null;
+  const count = value.quarantinedUncertainCount;
+  return { mode: value.mode, status: value.status,
+    quarantinedUncertainCount: Number.isSafeInteger(count) && count >= 0 ? count : null };
 }
 
 export async function fetchSignals() {

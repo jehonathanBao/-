@@ -1,8 +1,10 @@
 pub mod alerts;
+pub mod aggregated_funding;
 pub mod api;
 pub mod app;
 pub mod binance_alt_contract_monitor;
 pub mod btc_structure_engine;
+pub mod btc_orderbook_wall;
 pub mod calibration;
 pub mod config;
 pub mod connectors;

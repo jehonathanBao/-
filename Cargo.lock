@@ -173,6 +173,7 @@ dependencies = [
  "dotenvy",
  "fs2",
  "futures-util",
+ "native-tls",
  "parking_lot",
  "reqwest",
  "rusqlite",

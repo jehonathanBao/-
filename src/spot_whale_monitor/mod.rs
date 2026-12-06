@@ -13,6 +13,7 @@ pub mod discord_notifier;
 pub mod normalizer;
 pub mod service;
 pub mod types;
+mod trade_dedupe;
 
 pub const LOG_TARGET: &str = "spot_whale_monitor";
 pub const LOG_PREFIX: &str = "[swm]";

@@ -269,6 +269,49 @@ mod health_tests {
     }
 }
 
+#[cfg(test)]
+mod reference_clock_tests {
+    use super::*;
+    #[tokio::test]
+    async fn each_reference_leg_is_known_only_after_its_real_http_body_arrives() {
+        use axum::{extract::{Path,State},routing::get,Json,Router};
+        use std::sync::{Arc,Mutex};
+        let completed=Arc::new(Mutex::new(Vec::<(String,i64)>::new()));
+        let app=Router::new().route("/:leg",get(|State(state):State<Arc<Mutex<Vec<(String,i64)>>>>,Path(leg):Path<String>|async move {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            let at=crate::normalizers::trade::now_ms();
+            state.lock().unwrap().push((leg.clone(),at));
+            Json(if leg=="premium" {serde_json::json!({"time":at-1000,"markPrice":"100","indexPrice":"99"})} else {serde_json::json!({"price":"100"})})
+        })).with_state(completed.clone());
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address=listener.local_addr().unwrap();
+        struct Server(tokio::task::JoinHandle<()>);
+        impl Drop for Server {fn drop(&mut self){self.0.abort();}}
+        let _server=Server(tokio::spawn(async move {axum::serve(listener,app).await.unwrap();}));
+        let before=crate::normalizers::trade::now_ms();
+        let client=reqwest::Client::builder().no_proxy().build().unwrap();
+        let rows=fetch_reference_prices_from_urls(&client,"BTC",before,[format!("http://{address}/premium"),format!("http://{address}/futures"),format!("http://{address}/spot")]).await.unwrap();
+        let completed=completed.lock().unwrap();
+        assert_eq!(completed.len(),3,"preserve existing request count");
+        assert_eq!(rows.len(),4);
+        assert_eq!(rows.iter().map(|r|r.price_source.as_str()).collect::<std::collections::BTreeSet<_>>(),std::collections::BTreeSet::from(["mark","index","futures_last","spot"]));
+        for row in rows {
+            let leg=match row.price_source.as_str(){"mark"|"index"=>"premium","futures_last"=>"futures","spot"=>"spot",_=>panic!("unexpected source")};
+            let body_at=completed.iter().find(|(name,_)|name==leg).unwrap().1;
+            assert!(row.received_at_ms>=body_at,"{leg} was backdated before its response");
+            if leg!="spot" {
+                let next=if leg=="premium"{"futures"}else{"spot"};
+                let next_body=completed.iter().find(|(name,_)|name==next).unwrap().1;
+                assert!(row.received_at_ms<next_body,"{leg} incorrectly inherited a later leg's clock");
+            }
+            if leg!="premium" {
+                assert_eq!(row.event_time_ms,row.received_at_ms,"ticker uses honest local observation clock");
+                assert_eq!(row.ts_bucket,row.event_time_ms.div_euclid(60000)*60000);
+            } else {assert_eq!(row.event_time_ms,body_at-1000);}
+        }
+    }
+}
+
 pub fn reconnect_delay_ms(attempt: u32, jitter_seed: u64) -> u64 {
     let base = 1_000_u64.saturating_mul(1_u64 << attempt.saturating_sub(1).min(5));
     let capped = base.min(RECONNECT_MAX_DELAY_MS);
@@ -420,34 +463,60 @@ pub async fn fetch_binance_reference_prices_for_symbol(
     symbol: &str,
     fallback_ts: i64,
 ) -> anyhow::Result<Vec<ContractReferencePriceSnapshot>> {
+    fetch_reference_prices_from_urls(client,symbol,fallback_ts,[
+        binance_premium_index_url(symbol),binance_futures_ticker_url(symbol),binance_spot_ticker_url(symbol)
+    ]).await
+}
+
+async fn fetch_reference_prices_from_urls(
+    client:&reqwest::Client,symbol:&str,_request_started_at_ms:i64,urls:[String;3],
+) -> anyhow::Result<Vec<ContractReferencePriceSnapshot>> {
     let premium = client
-        .get(binance_premium_index_url(symbol))
+        .get(&urls[0])
         .send()
         .await?
         .error_for_status()?
         .json::<serde_json::Value>()
         .await?;
+    let premium_received_at_ms=crate::normalizers::trade::now_ms();
     let futures = client
-        .get(binance_futures_ticker_url(symbol))
+        .get(&urls[1])
         .send()
         .await?
         .error_for_status()?
         .json::<serde_json::Value>()
         .await?;
+    let futures_received_at_ms=crate::normalizers::trade::now_ms();
     let spot = client
-        .get(binance_spot_ticker_url(symbol))
+        .get(&urls[2])
         .send()
         .await?
         .error_for_status()?
         .json::<serde_json::Value>()
         .await?;
-    Ok(normalize_binance_reference_prices(
+    let spot_received_at_ms=crate::normalizers::trade::now_ms();
+    let mut rows=normalize_binance_reference_prices(
         symbol,
         &premium,
         &futures,
         &spot,
-        fallback_ts,
-    ))
+        premium_received_at_ms,
+    );
+    for row in &mut rows {
+        // These ticker payloads have no preserved native event clock. Keep the
+        // existing local-observation basis, using this leg's actual body receipt.
+        let received=match row.price_source.as_str(){
+            "futures_last"=>Some(futures_received_at_ms),
+            "spot"=>Some(spot_received_at_ms),
+            _=>None,
+        };
+        if let Some(received)=received {
+            row.received_at_ms=received;
+            row.event_time_ms=received;
+            row.ts_bucket=received.div_euclid(60000)*60000;
+        }
+    }
+    Ok(rows)
 }
 
 pub fn normalize_binance_reference_prices(

@@ -17,7 +17,7 @@ const workspaces = [
 const aliases = { "/": "/dashboard", "/contract-whale": "/contract-whale/btc", "/spot-monitor": "/spot-monitor/btc", "/spot-whale": "/spot-monitor/btc" };
 
 // Keep the legacy export for route compatibility; the rendered surface is top navigation.
-export default function Sidebar({ runtimeBoundary }) {
+export default function Sidebar({ runtimeBoundary, showRuntimeBoundary = true }) {
   const { pathname } = useLocation();
   const path = aliases[pathname] || pathname;
   const active = workspaces.find(group => group.items.some(item => item[1] === path)) || workspaces[0];
@@ -51,7 +51,7 @@ export default function Sidebar({ runtimeBoundary }) {
         <nav className="control-room-context-nav" aria-label="当前工作区">
           {active.items.map(([label, to]) => <NavLink key={to} to={to} end className={({ isActive }) => isActive || path === to ? "is-active" : ""} aria-current={path === to ? "page" : undefined}>{label}</NavLink>)}
         </nav>
-        <div className="control-room-boundary"><RuntimeBoundaryBadge runtimeBoundary={runtimeBoundary} showDetail /></div>
+        {showRuntimeBoundary ? <div className="control-room-boundary"><RuntimeBoundaryBadge runtimeBoundary={runtimeBoundary} showDetail /></div> : null}
       </div>
     </header>
   );

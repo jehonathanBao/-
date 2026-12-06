@@ -135,13 +135,17 @@ describe("Unified workspace shell", () => {
     window.localStorage.clear();
   });
 
-  it.each(ROUTES)("uses the unified workspace on %s", (path, activeLabel, contractRoute) => {
+  it.each(ROUTES)("uses the unified workspace on %s", async (path, activeLabel, contractRoute) => {
     renderDashboard(path);
 
     expect(screen.getByTestId("workspace-shell")).toHaveClass("workspace-shell");
     expect(screen.getByTestId("workspace-main")).toHaveClass("workspace-main");
     expect(screen.getByTestId("workspace-topbar")).toBeInTheDocument();
-    expect(screen.getAllByText("RUNTIME UNKNOWN").length).toBeGreaterThan(0);
+    if (path === "/alt-contract-monitor") {
+      expect(screen.queryByText("RUNTIME UNKNOWN")).not.toBeInTheDocument();
+    } else {
+      expect(screen.getAllByText("RUNTIME UNKNOWN").length).toBeGreaterThan(0);
+    }
     expect(screen.queryByText("READ ONLY")).not.toBeInTheDocument();
 
     if (activeLabel) {
@@ -150,7 +154,9 @@ describe("Unified workspace shell", () => {
 
     if (contractRoute) {
       expect(screen.queryByTestId("workspace-command-header")).not.toBeInTheDocument();
-      expect(screen.getByTestId("contract-monitor-probe")).toBeInTheDocument();
+      expect(await screen.findByTestId("contract-monitor-probe")).toBeInTheDocument();
+    } else if (path === "/alt-contract-monitor") {
+      expect(screen.queryByTestId("workspace-command-header")).not.toBeInTheDocument();
     } else {
       expect(screen.getByTestId("workspace-command-header")).toBeInTheDocument();
     }
@@ -174,7 +180,7 @@ describe("Unified workspace shell", () => {
     );
 
     expect(screen.getAllByText("READ ONLY")).toHaveLength(2);
-    expect(screen.getByText("Monitoring active · Execution disabled")).toBeInTheDocument();
+    expect(screen.getByText(/只读监控运行中 · 交易执行关闭/)).toBeInTheDocument();
   });
 
   it("renders an execution-enabled runtime as a visible conflict", () => {
@@ -207,10 +213,10 @@ describe("Unified workspace shell", () => {
     ).toBe(1);
   });
 
-  it.each(PAGE_INTROS)("uses the compact page intro on %s", (path, title) => {
+  it.each(PAGE_INTROS)("uses the compact page intro on %s", async (path, title) => {
     renderDashboard(path);
 
-    expect(screen.getByTestId("workspace-page-header")).toHaveTextContent(title);
+    expect(await screen.findByTestId("workspace-page-header")).toHaveTextContent(title);
   });
 
   it.each([

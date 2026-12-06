@@ -1,0 +1,63 @@
+.btc-wall-panel {
+  background: var(--room-panel, #fafbfd);
+  color: var(--room-ink, #1b2e48);
+  border: 1px solid var(--room-line, #d6dfe8);
+  border-radius: 12px;
+  padding: 18px 20px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+.btc-wall-panel p { margin: 0; }
+.btc-wall-header { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; align-items: center; }
+.btc-wall-header h2 { font-size: 17px; font-weight: 650; margin: 0; }
+.btc-wall-header p, .btc-wall-boundary, .btc-wall-metrics, .btc-wall-chart-notes,
+.btc-wall-disclaimer { color: var(--room-muted, #52667e); font-size: 12px; }
+.btc-wall-status-row { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 12px 0 6px; }
+.btc-wall-status { font-weight: 600; }
+.btc-wall-panel[data-stale="true"] .btc-wall-status, .btc-wall-warning { color: var(--room-amber, #875019); }
+.btc-wall-panel .btc-wall-rule { margin-bottom: 10px; }
+.btc-wall-metrics { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+.btc-wall-metrics strong { color: var(--room-ink, #1b2e48); font-size: 16px; font-weight: 600; }
+.btc-wall-chart { padding: 14px 10px 0; }
+.btc-wall-axis-band { position: relative; height: 125px; border-bottom: 1px solid var(--silver-line-strong, #b6c5d5); }
+.btc-wall-unknown { position: absolute; top: 0; bottom: 0; background: #dce2e9; opacity: .65; }
+.btc-wall-unknown-bid { left: 0; border-right: 1px dashed #738296; }
+.btc-wall-unknown-ask { right: 0; border-left: 1px dashed #738296; }
+.btc-wall-midline { position: absolute; left: 50%; top: 0; bottom: 0; border-left: 1px solid #738296; }
+.btc-wall-side-label { position: absolute; top: 6px; font-size: 12px; }
+.btc-wall-side-bid { left: 10px; color: var(--room-green, #137b71); }
+.btc-wall-side-ask { right: 10px; color: var(--room-red, #aa4c61); }
+.btc-wall-bar { position: absolute; bottom: 0; width: 8px; transform: translateX(-50%); border-radius: 2px 2px 0 0; }
+.btc-wall-panel [data-side="bid"] { color: var(--room-green, #137b71); }
+.btc-wall-panel [data-side="ask"] { color: var(--room-red, #aa4c61); }
+.btc-wall-bar[data-side="bid"] { background: var(--room-green, #137b71); }
+.btc-wall-bar[data-side="ask"] { background: var(--room-red, #aa4c61); }
+.btc-wall-panel[data-motion="on"] .btc-wall-bar { transition: left 180ms ease-out, height 180ms ease-out; }
+.btc-wall-panel[data-motion="off"] .btc-wall-bar { transition: none; }
+.btc-wall-panel[data-current="false"] .btc-wall-bar { background: #8492a4; opacity: .55; }
+.btc-wall-axis-labels { display: flex; justify-content: space-between; position: relative; height: 25px; font-size: 11px; color: var(--room-muted, #52667e); }
+.btc-wall-axis-labels span { position: absolute; transform: translateX(-50%); }
+.btc-wall-axis-labels span:nth-child(1) { left: 0; transform: none; }
+.btc-wall-axis-labels span:nth-child(2) { left: 25%; }
+.btc-wall-axis-labels span:nth-child(3) { left: 50%; }
+.btc-wall-axis-labels span:nth-child(4) { left: 75%; }
+.btc-wall-axis-labels span:nth-child(5) { right: 0; transform: none; }
+.btc-wall-chart-notes { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 20px; }
+.btc-wall-panel .btc-wall-coverage { color: var(--room-muted, #52667e); margin: 8px 0; font-size: 12px; }
+.btc-wall-table-scroll { overflow: auto; max-height: 232px; margin-top: 12px; border-top: 1px solid var(--room-line, #d6dfe8); }
+.btc-wall-table-scroll:focus-visible { outline: 2px solid var(--room-blue, #284f7b); outline-offset: 2px; }
+.btc-wall-panel table { width: 100%; border-collapse: collapse; text-align: left; white-space: nowrap; }
+.btc-wall-panel caption { text-align: left; color: var(--room-ink, #1b2e48); font-weight: 600; padding: 8px 0; }
+.btc-wall-panel th { color: var(--room-muted, #52667e); font-size: 11px; font-weight: 500; background: var(--room-raised, #f0f4f8); }
+.btc-wall-panel th, .btc-wall-panel td { padding: 7px 10px; border-bottom: 1px solid var(--room-line, #d6dfe8); }
+.btc-wall-panel tbody tr:hover { background: var(--room-raised, #f0f4f8); }
+.btc-wall-panel .btc-wall-disclaimer { margin-top: 12px; }
+html[data-motion="off"] .btc-wall-panel .btc-wall-bar { transition: none; }
+@media (prefers-reduced-motion: reduce) { .btc-wall-panel .btc-wall-bar { transition: none !important; } }
+@media (max-width: 640px) {
+  .btc-wall-panel { padding: 14px 12px; }
+  .btc-wall-header { align-items: flex-start; }
+  .btc-wall-metrics { gap: 4px 12px; }
+}

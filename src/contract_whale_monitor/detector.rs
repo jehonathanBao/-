@@ -85,21 +85,44 @@ pub fn inspect_contract_whale_signal_with_config(
     stats: &ContractWhaleWindowStats,
     config: &ContractWhaleRuntimeConfig,
 ) -> ContractWhaleDetectionDecision {
-    inspect_with_admission(stats, config, false)
+    inspect_with_admission(stats, config, CandidateAdmission::Normal)
 }
 
 pub(crate) fn sustained_candidate_signal(
     stats: &ContractWhaleWindowStats,
     config: &ContractWhaleRuntimeConfig,
 ) -> Option<ContractWhaleSignal> {
-    inspect_with_admission(stats, config, true).signal
+    inspect_with_admission(stats, config, CandidateAdmission::Sustained).signal
+}
+
+#[derive(Clone, Copy)]
+enum CandidateAdmission {
+    Normal,
+    Sustained,
+    Passive(ContractWhaleSignalType),
+}
+
+/// Only the separate passive discovery producer supplies this explicit side.
+/// Actual net flow and quantities are never changed to fit a hypothesis.
+pub(crate) fn passive_candidate_signal(
+    stats: &ContractWhaleWindowStats,
+    config: &ContractWhaleRuntimeConfig,
+    side: &str,
+) -> Option<ContractWhaleSignal> {
+    let kind = match side {
+        "buy" => ContractWhaleSignalType::DownsideAbsorption,
+        "sell" => ContractWhaleSignalType::UpsideSuppression,
+        _ => return None,
+    };
+    inspect_with_admission(stats, config, CandidateAdmission::Passive(kind)).signal
 }
 
 fn inspect_with_admission(
     stats: &ContractWhaleWindowStats,
     config: &ContractWhaleRuntimeConfig,
-    sustained: bool,
+    admission: CandidateAdmission,
 ) -> ContractWhaleDetectionDecision {
+    let candidate = !matches!(admission, CandidateAdmission::Normal);
     if !config.symbol_enabled(&stats.symbol) {
         return rejected(ContractWhaleDetectorRejectReason::SymbolDisabled);
     }
@@ -117,14 +140,26 @@ fn inspect_with_admission(
     if scoring_stats.data_quality < 50 {
         return rejected(ContractWhaleDetectorRejectReason::DataQualityTooLow);
     }
-    let price_response_type = classify_price_response(&scoring_stats);
-    let Some(signal_type) = classify_signal_type(&scoring_stats, price_response_type) else {
+    let price_response_type = match admission {
+        CandidateAdmission::Passive(ContractWhaleSignalType::DownsideAbsorption) => {
+            ContractWhalePriceResponseType::DownsideAbsorption
+        }
+        CandidateAdmission::Passive(ContractWhaleSignalType::UpsideSuppression) => {
+            ContractWhalePriceResponseType::UpsideResistance
+        }
+        _ => classify_price_response(&scoring_stats),
+    };
+    let signal_type = match admission {
+        CandidateAdmission::Passive(kind) => Some(kind),
+        _ => classify_signal_type(&scoring_stats, price_response_type),
+    };
+    let Some(signal_type) = signal_type else {
         return rejected(ContractWhaleDetectorRejectReason::NeutralNetVolume);
     };
     let liquidation_suspected = liquidation_suspected(&scoring_stats, config);
     scoring_stats.liquidation_driven = liquidation_suspected;
     let severity = classify_severity(&scoring_stats, signal_type, config, &resolution);
-    if severity == ContractWhaleSeverity::Calm && !sustained {
+    if severity == ContractWhaleSeverity::Calm && !candidate {
         return rejected(reject_reason_for_calm(
             &scoring_stats,
             signal_type,
@@ -132,7 +167,7 @@ fn inspect_with_admission(
             &resolution,
         ));
     }
-    let severity = if sustained {
+    let severity = if candidate {
         ContractWhaleSeverity::Medium
     } else {
         severity
@@ -193,6 +228,30 @@ fn inspect_with_admission(
         multi_exchange_confirmed,
         config,
     );
+    if matches!(admission, CandidateAdmission::Passive(_)) {
+        use super::types::ContractWhaleStructureInterpretation as Structure;
+        classification_v2.structure_interpretation =
+            if signal_type == ContractWhaleSignalType::DownsideAbsorption {
+                Structure::DownsideAbsorption
+            } else {
+                Structure::UpsideSuppression
+            };
+        classification_v2.price_response_type_v2 = price_response_type;
+        classification_v2.display_signal_type =
+            if signal_type == ContractWhaleSignalType::DownsideAbsorption {
+                "匿名下方承接候选"
+            } else {
+                "匿名上方压制候选"
+            }
+            .into();
+        classification_v2.is_strong_main_force_intent = false;
+        classification_v2.intent_confidence = 0;
+        classification_v2
+            .classification_reasons
+            .push("anonymous_side_specific_refill_candidate".into());
+        discord_eligible = false;
+        discord_reason = "raw_passive_discovery_shadow_only".into();
+    }
     if severity == ContractWhaleSeverity::Critical && scoring_stats.dynamic_multiple.is_none() {
         let thresholds = config.thresholds_for_symbol_window_with_profile(
             &scoring_stats.symbol,
@@ -290,6 +349,7 @@ fn inspect_with_admission(
         impact_grade_state: None,
         impact_grade_version: None,
         impact_reason_codes: Vec::new(),
+        impact_evidence: None,
         multi_horizon_impact: None,
         multi_exchange_confirmed,
         liquidation_suspected,

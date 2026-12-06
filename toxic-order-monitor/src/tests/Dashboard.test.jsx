@@ -55,6 +55,7 @@ vi.mock("../api/liquidationCascade.js", () => ({
         status: "IMMINENT",
         direction: "DOWN",
         estimatedMove: "2.5% - 5%",
+        forecastSupported: false,
         timeWindow: "5m - 30m",
         riskZone: [65500, 66000],
         signals: ["OI_CLUSTER_HIGH", "LIQUIDITY_VOID"],
@@ -277,7 +278,7 @@ describe("Dashboard interactions", () => {
     expect(screen.queryByRole("link", { name: "BTC/ETH 现货监控" })).not.toBeInTheDocument();
     expect(directory.getByRole("link", { name: "使用指南" })).toHaveAttribute("href", "/usage-guide");
     expect((await screen.findAllByText("BTC 合约监控")).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("BTC CONTRACT WHALE FLOW").length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("BTC CONTRACT WHALE FLOW")).length).toBeGreaterThan(0);
     expect(screen.getByText(/只读提醒/)).toBeInTheDocument();
     expect(screen.getAllByText("主力合约监控未启用").length).toBeGreaterThan(0);
     expect(screen.queryByText("High / Critical Risk Candidates")).not.toBeInTheDocument();
@@ -288,7 +289,7 @@ describe("Dashboard interactions", () => {
     renderDashboard("/contract-whale/eth");
 
     expect((await screen.findAllByText("ETH 合约监控")).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("ETH CONTRACT WHALE FLOW").length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("ETH CONTRACT WHALE FLOW")).length).toBeGreaterThan(0);
     expect(screen.getByText("币种：ETH（当前页面固定）")).toBeInTheDocument();
     expect(screen.queryByLabelText("币种")).not.toBeInTheDocument();
     expect(screen.queryByText("SOL")).not.toBeInTheDocument();
@@ -301,7 +302,8 @@ describe("Dashboard interactions", () => {
     expect((await screen.findAllByText("强平瀑布预测")).length).toBeGreaterThan(0);
     expect(await screen.findByText("IMMINENT")).toBeInTheDocument();
     expect(screen.getAllByText("82%").length).toBeGreaterThan(0);
-    expect(screen.getByText("2.5% - 5%")).toBeInTheDocument();
+    expect(screen.getByText("未校准的局部压力")).toBeInTheDocument();
+    expect(screen.queryByText("2.5% - 5%")).not.toBeInTheDocument();
     expect(screen.getAllByText("BTC_STRUCTURE_ONLY").length).toBeGreaterThan(0);
     expect(screen.queryByText("mean_reversion_only")).not.toBeInTheDocument();
     expect(screen.queryByText("High / Critical Risk Candidates")).not.toBeInTheDocument();
@@ -325,7 +327,7 @@ describe("Dashboard interactions", () => {
     renderDashboard("/spot-monitor/btc");
 
     expect((await screen.findAllByText("BTC 现货监控")).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("BTC SPOT WHALE FLOW").length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("BTC SPOT WHALE FLOW")).length).toBeGreaterThan(0);
     expect(screen.getByText("币种：BTC（当前页面固定）")).toBeInTheDocument();
     expect(screen.queryByText("SOL")).not.toBeInTheDocument();
     expect(screen.queryByText("High / Critical Risk Candidates")).not.toBeInTheDocument();
@@ -335,7 +337,7 @@ describe("Dashboard interactions", () => {
     renderDashboard("/spot-monitor/eth");
 
     expect((await screen.findAllByText("ETH 现货监控")).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("ETH SPOT WHALE FLOW").length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("ETH SPOT WHALE FLOW")).length).toBeGreaterThan(0);
     expect(screen.getByText("币种：ETH（当前页面固定）")).toBeInTheDocument();
     expect(screen.queryByLabelText("币种")).not.toBeInTheDocument();
     expect(screen.queryByText("SOL")).not.toBeInTheDocument();
@@ -376,7 +378,7 @@ describe("Dashboard interactions", () => {
     renderDashboard("/usage-guide");
 
     expect(await screen.findByText("用户使用指南")).toBeInTheDocument();
-    expect(screen.getByText("1. 先记住一句话")).toBeInTheDocument();
+    expect(await screen.findByText("1. 先记住一句话")).toBeInTheDocument();
     expect(
       screen.getByText((_, element) =>
         element?.tagName === "P" && element.textContent.includes("页面里所有 Candidate 都表示候选信号。"),

@@ -1,0 +1,64 @@
+# Ledger path follow-up, 2026-10-24
+
+Current source inspection identifies a separate path not repaired by native intake capacity:
+
+- runtime.rs schedule_ledger acquires the writer, creates a deadline capped at100ms, optionally initializes, then calls record_anchor_with_status_traced for each receipt.
+- trader_context_repo.rs record_anchor_traced starts its own deferred transaction, validates the real receipt, and calls bytes once for intake and once after anchor/three pending horizons for the hard limit. Both are exact namespace scans inside the same100ms writer budget. This function does not use IntakeCapacity or its native upper.
+- Successful source-intake tests therefore cannot establish successful receipt persistence. The existing124-test result is valid engineering evidence but does not close this large-namespace ledger requirement.
+
+This is verified control-flow attribution, not proof that every recorded production ledger failure occurred at capacity. Production must retain fixed phase diagnostics and original aggregate counters; no raw receipt IDs/payloads/errors should be exported. No production data or notifications were modified for this inspection.
+
+The next discriminating regression must use the actual runtime queue and an authenticated fixture acknowledgement against a large context namespace, observe the real phase/code on failure, and reconcile one committed anchor plus exactly three pending horizons, duplicate handling and an already committed prefix. Any proposed fix must preserve the100ms writer/250ms ledger-total deadlines and hard quota, and must not fabricate production receipts or send Discord messages. Native intake alone is insufficient; unchanged parent builds should reuse the verified local cache.
+
+## Actual discriminating regression
+
+The192MiB fixture ran through observe_confirmed_delivery, the runtime queue and its real retry cadence without network sending. Windows test compiled in246s and failed:1enqueued/0persisted,11ledgerFailures, all11 attributed to intake_capacity/storage_interrupted; last ledgerWorkMs136 and ledgerOverBudget1. No overflow was recorded. This establishes an actual capacity-scan starvation case under the existing writer deadline, not merely a static concern. Test source and extracted result are pinned in .runtime/btc-trader-context-20261024-local-builder/large-ledger-red.json. It does not establish Linux timings or characterize every production failure. Retain the failing test and original deadlines for the fix.
+
+## Existing integration point verified
+
+SqliteStore already provides with_research_preflight and ResearchWriteGate: one dedicated connection can prepare reads without reserving the shared writer and then attempt its original nonwaiting writer once. No new connection pool or cross-task handle cache is needed. Current schedule_ledger uses queued+250ms, not the context producer1000ms; its write deadline is min(total-end, now+100ms). Both bounds must remain unchanged. The192MiB RED occurs specifically in the first anchor capacity check.
+
+The proposed correction reuses this operation-local entrypoint and IntakeCapacity, preserving immutable native baseline facts, strict unsupported-platform epoch fallback, each receipt's independent transaction/COMMIT, original reserved headroom, three pending horizons and committed-prefix reconciliation. A read-deadline guard must actually be dropped before writer deadline installation; stacking interrupt guards is not acceptance evidence. Review was requested before this refactor. No code or production change has been claimed from the proposal.
+
+## Implemented correction and first GREEN
+
+The runtime now uses with_research_preflight on one operation-owned connection. Capacity reads run before the nonwaiting writer gate, within the original250ms ledger budget; the100ms writer deadline remains. The read guard is explicitly dropped before installing the writer guard. This is cancellation within the same absolute job deadline, not a joined timer or permission to reuse the connection in another job.
+
+Prepared anchor writes enter BEGIN IMMEDIATE, revalidate connection/layout/schema/native generation, and reuse the original conservative capacity proof. The entry threshold retains payload length plus65536 bytes of headroom and a strict less-than comparison; post-write hard quota remains inclusive. Each receipt still owns its transaction. Local total_changes and epoch are captured before COMMIT and published into expected state only after success; later external epochs are not adopted. Native baselines remain immutable. Existing public unprepared anchor writes retain their deferred transaction and exact accounting.
+
+The original192MiB regression and the entire delivery-runtime group passed:6tests/no failures,6.36s execution after94s test-profile compilation. The large fixture now additionally asserts ledgerFailures=0 and ledgerOverBudget=0, so successful retries cannot hide the original interruption. Actual record: .runtime/btc-trader-context-20261024-local-builder/large-ledger-green-windows.json. This is Windows engineering evidence, not Linux producer latency, release activation or full T9 acceptance.
+
+A real external-connection schema-change regression was added: after the first receipt COMMIT, another connection changes schema; the second must defer while the first immutable anchor, all three pending outcomes and handled-prefix queue cleanup remain intact. The trader_context unit group is currently running in the existing Cargo session67246. Additional multi-anchor/native/failure-boundary coverage and Linux verification remain required.
+
+## Linux R36 terminal evidence
+
+Actual isolated owner39436 reached terminal exit0/notOOM.111unit+6delivery+10outcome+5runtime tests passed (132 total). Before/after R31/R38 identity guards passed; the owned container was removed and an independent Docker inspect confirmed absence. Result log SHA256ccba663f0ed4b6fbffef4e598648dfc4c02198d41cee998bef5d1d1ddb061b99. Evidence: .runtime/btc-trader-context-20261024-local-builder/r36-fixture-result.json and r36-linux-tests.log. The multi-receipt fixture did not explicitly witness native.is_some(), so this is not a claim of complete Native cross-anchor coverage. Production deployment and original end-to-end performance/receipt/UI gates remain open.
+
+## Explicit Native cross-anchor evidence
+
+R37 actual isolated Linux test passed after38.37s incremental unit compilation/0.01s test. It explicitly requires native.is_some(), verifies three independent anchor commits retain the immutable exact baseline and do not cumulatively add whole-WAL bounds, resolves an invalid-payload duplicate before payload validation, and after external TRUNCATE/new WAL generation rejects the fourth anchor while preserving3anchors/9pending. Exit0/notOOM, owned container actually absent, before/after R31/R38 identity guards passed. Log SHA256e403371f60152cc1433d9211af201991a9e56efbaaf0f64e09f430a43c3d874a. R36 production implementation is unchanged, so its132-test evidence remains applicable; R37 only adds this test. Remaining bounds: exact reserve equality/large-WAL fallback, failed-COMMIT proof-state regression, archive and complete producer performance, formal release/1800s/UI/receipt/report acceptance.
+
+## Remaining ledger safety boundaries verified
+
+R37c actual Linux3/3 tests passed/0.03s after38.51s incremental compilation. Real deferred-FK COMMIT failure leaves expected epoch/changes unchanged, rolls back anchor/all pending outcomes and prevents reuse of the dirty operation proof. Native and legacy reserve equality rejects while one-byte additional headroom admits; Native overestimation performs an exact check before the decision. R37 explicit cross-anchor/generation case also passed unchanged. Exit0/notOOM, before/after R31/R38 guards passed, owned container independently confirmed absent. Log SHAb87591a1edcb069c6b46b8735b8f05415dfdad2c442227f58f5b36f4667e78bd. Earlier R37b mistakenly used the old test entry, so its passed=false result remains preserved and supplies no new test evidence. R37c corrected only the owner paths/entry and used the same frozen source pack. Production implementation did not change from R36;132-test evidence plus these3 tests cover this ledger correction, not full producer performance or formal release acceptance.
+
+## Complete existing backend matrix
+
+The fixed R38 backend command, updated source overlays and same offline local SDK completed47groups/1147passed with0failed/ignored/measured/filtered in every group. Full owner26776 terminal exit0/notOOM, owned container independently absent, before/after R31/R38 identity guards passed. Entire owner elapsed304078ms including compilation, tests, guards and cleanup. Independent verifier binds the original R38 authority matrix, every target count, actual full log hash and matching owner/CID records; its negative malformed/missing/duplicate/header/summary cases passed. Log SHA25642e14e87b619cd5003eb1f20fe79c923039a99ad12c84b70b38bf63d1e94abd2. Evidence: .runtime/btc-trader-context-20261024-local-builder/full-backend-fixture-result.json and full-backend-matrix-verification.json. This closes this frozen source candidate backend-test matrix only; optimized release build, runtime image compatibility, guarded deployment, full producer/HTTP/UI/receipt/report acceptance remain open.
+
+
+## R39 artifact runtime-loader check
+
+The 43,414,776-byte optimized artifact was uploaded to a new candidate directory and its SHA-256 independently checked on the server: `583c68da608b5148e89757adaf58c7359485bf2068411d63a5c2c2ac7c8d76c5`. A resource-limited, read-only, network-disabled temporary container using the exact current R38 runtime image ran the system loader with `--list` against the candidate, without starting the application. Required OpenSSL 3, crypto, gcc, libm and libc libraries resolved successfully; exit zero, no OOM, owned container removed, production image unchanged. This proves dynamic-library compatibility only. It does not establish application health, runtime performance, source activation, notification correctness or T9 acceptance. Loader helper four regression tests passed; review explicitly retains intent-based manual recovery after an unhandled termination signal.
+
+
+## R39 actual activation and incomplete runtime acceptance
+
+The imported-artifact release is active: image `sha256:cdaf9cad88dba1a2a00ef3cc64b2668c46a2034de965abe62de38baabcc93a68`, process binary SHA `583c68da608b5148e89757adaf58c7359485bf2068411d63a5c2c2ac7c8d76c5`, source revision `ba291574ab4481e59d2bd5bc3c6f7ff9ed1c562dea9043f9e679e15c28389f67`. All 814 staged compiler inputs exactly matched the tested/built corpus. Six source files changed; frontend, other services, private configuration, networks and database history were guarded. The production runtime inherited the R38 image configuration and added only the binary layer. The original failed cached-dependency prepare and all logs remain preserved. Narrow Docker OOM-default normalization and post-rollback other-service/network checks were restored and tested before activation.
+
+The activation command itself exited zero and health passed. Its outer old research guard correctly rejected the now-different backend identity; a separately reviewed, SHA-pinned verifier changed only that identity mapping, preserved every research check, and confirmed the original worker PID 2551029 / restart count 0, original C8 protocol, source, quota and unit. The original guard was not edited.
+
+Runtime acceptance is **not passed**. The first independent API inspection found stale context and behavior, sampling write errors/timeouts, and a context total of 10,835 ms against the original 1,000 ms budget. This is not a completed 30-minute window or a steady-state percentile. An unchanged 90-second/three-consecutive-fresh readiness check is being run in a new output file; its initial transport verifier stopped before execution due to a CRLF raw-hash mismatch, preserved and corrected using actual uploaded-byte hashes. ArchiveCapacity still uses legacy preparation. Further capacity/reader/writer contention work is required; the build-speed repair does not establish runtime timeliness.
+
+
+R39 readiness terminal result: exit1, ready=false after91.52 seconds,18 observations. Current context and current behavior were both fresh in all18, so the earlier startup staleness must not be presented as sustained failure throughout this window. Historical summary remained unavailable in all18 and prevented readiness. No full30-minute window started; no performance-acceptance claim is supported. Preserve initial startup write failures and later settled freshness separately. Next diagnosis must include the legacy history deadline/cost, not only native capacity. Evidence `.runtime/btc-trader-context-20261024-r39/readiness-rejection.json`.

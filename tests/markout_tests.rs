@@ -310,3 +310,44 @@ fn trade_for_symbol(
         trade_id: Some(trade_id.to_string()),
     }
 }
+
+#[test]
+fn reading_markout_excludes_expired_samples_when_resolver_has_stopped() {
+    let mut engine = MarkoutEngine::new(vec![5000], 120_000, 5000);
+    engine.on_trade(&trade(
+        Venue::Binance,
+        1000,
+        100.0,
+        1.0,
+        AggressorSide::Buy,
+        "stalled",
+    ));
+    engine.resolve_due_samples(6000, |_| Some(99.0));
+    let boundary = engine.get_state_for_symbol("BTC-PERP", 121000, true);
+    assert_eq!(boundary.summaries["5000"].buy.count, 1);
+    assert_eq!(boundary.summaries["5000"].buy.avg_markout_bps, Some(-100.0));
+    let expired = engine.get_state_for_symbol("BTC-PERP", 121001, true);
+    assert_eq!(expired.summaries["5000"].buy.count, 0);
+    assert_eq!(expired.summaries["5000"].buy.avg_markout_bps, None);
+    assert_eq!(expired.quality.resolved_samples, 0);
+    assert_eq!(engine.sample_count(), 1, "reads must remain non-mutating");
+}
+
+#[test]
+fn reading_markout_does_not_include_future_observations() {
+    let mut engine = MarkoutEngine::new(vec![5000], 120_000, 5000);
+    engine.on_trade(&trade(
+        Venue::Binance,
+        1000,
+        100.0,
+        1.0,
+        AggressorSide::Buy,
+        "future",
+    ));
+    assert_eq!(engine.get_state(999, true).quality.pending_samples, 0);
+    engine.resolve_due_samples(6000, |_| Some(99.0));
+    let earlier = engine.get_state(5999, true);
+    assert_eq!(earlier.summaries["5000"].buy.count, 0);
+    assert_eq!(earlier.quality.resolved_samples, 0);
+    assert_eq!(engine.get_state(6000, true).summaries["5000"].buy.count, 1);
+}

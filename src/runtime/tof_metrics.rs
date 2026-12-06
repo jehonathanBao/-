@@ -184,10 +184,26 @@ impl Serialize for TofSignalEnhancement {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservedTofSourceTimes {
+    pub flow_trade_at_ms: Option<i64>,
+    pub book_at_ms: Option<i64>,
+    pub liquidity_computed_at_ms: Option<i64>,
+    pub vpin_completed_at_ms: Option<i64>,
+    pub vpin_last_trade_at_ms: Option<i64>,
+    /// Diagnostic only: volume-clock history may span much longer than flow windows.
+    pub vpin_window_started_at_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ObservedTofSnapshot {
     pub symbol: String,
+    /// Snapshot computation time, never a substitute for an individual source time.
     pub observed_at_ms: i64,
+    #[serde(default)]
+    pub source_times: ObservedTofSourceTimes,
     pub buy_volume: f64,
     pub sell_volume: f64,
     pub trade_count: u64,
@@ -396,113 +412,243 @@ pub fn build_tof_metrics_from_observed(
         return unavailable_tof_metrics(detector_risk_score, "observed_tof_stale");
     }
 
+    let times = &snapshot.source_times;
+    let flow_source = tof_source_lineage(
+        "flow_window_trades",
+        times.flow_trade_at_ms,
+        times.flow_trade_at_ms,
+        candidate_at_ms,
+        now_ms,
+        true,
+    );
+    let book_source = tof_source_lineage(
+        "book_event",
+        times.book_at_ms,
+        times.flow_trade_at_ms,
+        candidate_at_ms,
+        now_ms,
+        false,
+    );
+    let liquidity_source = tof_source_lineage(
+        "sweep_service_computation",
+        times.liquidity_computed_at_ms,
+        times.book_at_ms,
+        candidate_at_ms,
+        now_ms,
+        true,
+    );
+    let last_trade_source = tof_source_lineage(
+        "vpin_last_trade",
+        times.vpin_last_trade_at_ms,
+        times.flow_trade_at_ms,
+        candidate_at_ms,
+        now_ms,
+        false,
+    );
+    let mut vpin_source = tof_source_lineage(
+        "vpin_completed_buckets",
+        times.vpin_completed_at_ms,
+        times.flow_trade_at_ms,
+        candidate_at_ms,
+        now_ms,
+        true,
+    );
+    if !last_trade_source.alert_eligible {
+        vpin_source = reject_tof_source(vpin_source, "vpin_last_trade_unavailable");
+    } else if !times
+        .vpin_completed_at_ms
+        .zip(times.vpin_last_trade_at_ms)
+        .is_some_and(|(completed, last_trade)| last_trade >= completed)
+    {
+        vpin_source = reject_tof_source(vpin_source, "vpin_source_order_invalid");
+    } else if !times
+        .vpin_window_started_at_ms
+        .zip(times.vpin_completed_at_ms)
+        .is_some_and(|(start, end)| start > 0 && start <= end)
+    {
+        vpin_source = reject_tof_source(vpin_source, "vpin_lookback_span_invalid");
+    }
+
     let total_volume = snapshot.buy_volume + snapshot.sell_volume;
-    let has_flow = total_volume.is_finite() && total_volume > EPSILON;
-    let has_vpin = snapshot.vpin.is_some_and(|value| value.is_finite());
-    let has_depth = snapshot
-        .bid_depth_withdrawal
-        .zip(snapshot.ask_depth_withdrawal)
-        .is_some_and(|(bid, ask)| bid.is_finite() && ask.is_finite());
-    let has_spread = snapshot.spread_bps.is_some_and(|value| value.is_finite());
-    let sweep_detected = snapshot
-        .sweep_score
-        .is_some_and(|value| value.is_finite() && value > 0.0);
+    let has_flow = flow_source.alert_eligible
+        && snapshot.buy_volume.is_finite()
+        && snapshot.sell_volume.is_finite()
+        && snapshot.buy_volume >= 0.0
+        && snapshot.sell_volume >= 0.0
+        && total_volume.is_finite()
+        && total_volume > EPSILON;
+    let has_vpin = vpin_source.alert_eligible
+        && snapshot.vpin_bucket_count > 0
+        && snapshot.vpin_window_volume.is_finite()
+        && snapshot.vpin_window_volume > 0.0
+        && snapshot
+            .vpin
+            .is_some_and(|value| value.is_finite() && (0.0..=1.0).contains(&value));
+    let has_depth = book_source.alert_eligible
+        && liquidity_source.alert_eligible
+        && snapshot
+            .bid_depth_withdrawal
+            .zip(snapshot.ask_depth_withdrawal)
+            .is_some_and(|(bid, ask)| {
+                bid.is_finite()
+                    && ask.is_finite()
+                    && (0.0..=100.0).contains(&bid)
+                    && (0.0..=100.0).contains(&ask)
+            });
+    let has_spread = book_source.alert_eligible
+        && snapshot
+            .spread_bps
+            .is_some_and(|value| value.is_finite() && value >= 0.0);
+    let has_book_rate = book_source.alert_eligible
+        && snapshot
+            .book_update_rate
+            .is_some_and(|value| value.is_finite() && value >= 0.0);
+    let has_sweep = flow_source.alert_eligible
+        && book_source.alert_eligible
+        && liquidity_source.alert_eligible
+        && snapshot
+            .sweep_score
+            .is_some_and(|value| value.is_finite() && (0.0..=100.0).contains(&value));
+    let valid_relative_context = has_vpin
+        && snapshot.vpin_zscore.is_none_or(f64::is_finite)
+        && snapshot
+            .vpin_percentile
+            .is_none_or(|v| v.is_finite() && (0.0..=1.0).contains(&v));
+    let sweep_detected = has_sweep && snapshot.sweep_score.is_some_and(|value| value > 0.0);
     let has_liquidity = has_depth || has_spread || sweep_detected;
+    let mut depth_source = book_source.clone();
+    depth_source.provenance =
+        crate::runtime::metric_provenance::MetricProvenance::CalculatedFromObserved;
+    depth_source.source = "sweep_service_l2".to_string();
 
-    let mut metric_lineage = BTreeMap::new();
-    metric_lineage.insert(
-        "tradeImbalance".to_string(),
-        if has_flow {
-            MetricLineage::calculated("flow_window_service", snapshot.observed_at_ms, true)
-        } else {
-            MetricLineage::unavailable("flow_window_empty")
-        },
-    );
-    metric_lineage.insert(
-        "tradeRate".to_string(),
-        if snapshot.window_ms > 0 && snapshot.trade_count > 0 {
-            MetricLineage::calculated("flow_window_service", snapshot.observed_at_ms, true)
-        } else {
-            MetricLineage::unavailable("trade_rate_unavailable")
-        },
-    );
-    metric_lineage.insert(
-        "vpin".to_string(),
-        if has_vpin {
-            MetricLineage::observed("vpin_service", snapshot.observed_at_ms, true)
-        } else {
-            MetricLineage::unavailable("vpin_window_incomplete")
-        },
-    );
-    metric_lineage.insert(
-        "depth".to_string(),
-        if has_depth {
-            MetricLineage::calculated("sweep_service_l2", snapshot.observed_at_ms, true)
-        } else {
-            MetricLineage::unavailable("l2_depth_unavailable")
-        },
-    );
-    metric_lineage.insert(
-        "spread".to_string(),
-        if has_spread {
-            MetricLineage::observed("flow_window_service_l2", snapshot.observed_at_ms, true)
-        } else {
-            MetricLineage::unavailable("l2_spread_unavailable")
-        },
-    );
-    metric_lineage.insert(
-        "bookUpdateRate".to_string(),
-        if snapshot.book_update_rate.is_some() {
-            MetricLineage::observed("book_event_rate", snapshot.observed_at_ms, true)
-        } else {
-            MetricLineage::unavailable("book_update_rate_unavailable")
-        },
-    );
-    metric_lineage.insert(
-        "liquidityVacuum".to_string(),
-        if has_liquidity {
-            MetricLineage::calculated("observed_liquidity_inputs", snapshot.observed_at_ms, true)
-        } else {
-            MetricLineage::unavailable("liquidity_inputs_unavailable")
-        },
-    );
-    metric_lineage.insert(
-        "sweep".to_string(),
-        if snapshot.sweep_score.is_some_and(|value| value.is_finite()) {
-            MetricLineage::observed("sweep_service", snapshot.observed_at_ms, true)
-        } else {
-            MetricLineage::unavailable("sweep_evidence_unavailable")
-        },
-    );
-
+    let mut metric_lineage = BTreeMap::from([
+        (
+            "tradeImbalance".to_string(),
+            if has_flow {
+                flow_source.clone()
+            } else {
+                reject_tof_source(flow_source.clone(), "flow_window_empty_or_stale")
+            },
+        ),
+        (
+            "tradeRate".to_string(),
+            if has_flow && snapshot.window_ms > 0 && snapshot.trade_count > 0 {
+                flow_source.clone()
+            } else {
+                reject_tof_source(flow_source.clone(), "trade_rate_unavailable")
+            },
+        ),
+        (
+            "vpin".to_string(),
+            if has_vpin {
+                vpin_source.clone()
+            } else {
+                reject_tof_source(vpin_source.clone(), "vpin_window_incomplete_or_stale")
+            },
+        ),
+        (
+            "depth".to_string(),
+            if has_depth {
+                depth_source.clone()
+            } else {
+                reject_tof_source(depth_source, "l2_depth_or_sweep_unavailable")
+            },
+        ),
+        (
+            "spread".to_string(),
+            if has_spread {
+                book_source.clone()
+            } else {
+                reject_tof_source(book_source.clone(), "l2_spread_unavailable")
+            },
+        ),
+        (
+            "bookUpdateRate".to_string(),
+            if has_book_rate {
+                book_source.clone()
+            } else {
+                reject_tof_source(book_source.clone(), "book_update_rate_unavailable")
+            },
+        ),
+        (
+            "sweep".to_string(),
+            if has_sweep {
+                liquidity_source.clone()
+            } else {
+                reject_tof_source(liquidity_source.clone(), "sweep_evidence_unavailable")
+            },
+        ),
+        ("vpinLastTrade".to_string(), last_trade_source),
+        ("liquidityComputation".to_string(), liquidity_source),
+        // Diagnostic clock only: the volume-clock window can start long before
+        // its completed endpoint; it is never used to admit a metric.
+        ("vpinWindowStart".to_string(), {
+            let mut clock =
+                MetricLineage::unavailable("diagnostic_window_start_not_alert_eligible");
+            clock.source = "vpin_window_start".to_string();
+            clock.observed_at_ms = times.vpin_window_started_at_ms;
+            clock
+        }),
+    ]);
     let trade_imbalance = if has_flow {
         trade_imbalance(snapshot.buy_volume, snapshot.sell_volume)
     } else {
         0.0
     };
-    let trade_rate = if snapshot.window_ms > 0 {
+    let trade_rate = if has_flow && snapshot.window_ms > 0 {
         snapshot.trade_count as f64 / (snapshot.window_ms as f64 / 1_000.0)
     } else {
         0.0
     };
-    let bid_depth_withdrawal = snapshot.bid_depth_withdrawal.unwrap_or(0.0);
-    let ask_depth_withdrawal = snapshot.ask_depth_withdrawal.unwrap_or(0.0);
+    let bid_depth_withdrawal = if has_depth {
+        snapshot.bid_depth_withdrawal.unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    let ask_depth_withdrawal = if has_depth {
+        snapshot.ask_depth_withdrawal.unwrap_or(0.0)
+    } else {
+        0.0
+    };
     let depth_withdrawal_score = bid_depth_withdrawal.max(ask_depth_withdrawal);
-    let spread_bps = snapshot.spread_bps.unwrap_or(0.0);
+    let spread_bps = if has_spread {
+        snapshot.spread_bps.unwrap_or(0.0)
+    } else {
+        0.0
+    };
     let spread_widening_score = if has_spread {
         spread_widening_score(spread_bps, env_f64("TOF_SPREAD_WIDENING_BPS", 8.0))
     } else {
         0.0
     };
-    let book_update_rate = snapshot.book_update_rate.unwrap_or(0.0);
-    let order_churn_score = snapshot
-        .book_update_rate
-        .map(|rate| order_churn_score(rate, trade_rate, env_f64("TOF_ORDER_CHURN_THRESHOLD", 70.0)))
-        .unwrap_or(0.0);
-    let liquidity_vacuum_score = snapshot
-        .sweep_score
-        .unwrap_or(depth_withdrawal_score)
-        .clamp(0.0, 100.0);
+    let book_update_rate = if has_book_rate {
+        snapshot.book_update_rate.unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    let order_churn_score = if has_book_rate {
+        order_churn_score(
+            book_update_rate,
+            trade_rate,
+            env_f64("TOF_ORDER_CHURN_THRESHOLD", 70.0),
+        )
+    } else {
+        0.0
+    };
+    let liquidity_vacuum_score = if has_sweep {
+        snapshot.sweep_score.unwrap_or(0.0)
+    } else {
+        depth_withdrawal_score
+    };
+    metric_lineage.insert(
+        "liquidityVacuum".to_string(),
+        if has_liquidity {
+            book_source.clone()
+        } else {
+            reject_tof_source(book_source.clone(), "liquidity_inputs_unavailable")
+        },
+    );
+
     let metrics_direction = if has_flow || has_depth {
         resolve_metrics_direction(
             trade_imbalance,
@@ -514,8 +660,17 @@ pub fn build_tof_metrics_from_observed(
         TofDirection::Neutral
     };
     let complete = has_flow && has_vpin && has_liquidity;
+    let source_end = [
+        times.flow_trade_at_ms,
+        times.vpin_completed_at_ms,
+        times.book_at_ms,
+    ]
+    .into_iter()
+    .flatten()
+    .min()
+    .unwrap_or(snapshot.observed_at_ms);
     let lineage = if complete {
-        MetricLineage::calculated("observed_tof_formula_v1", snapshot.observed_at_ms, true)
+        MetricLineage::calculated("observed_tof_formula_v2_source_clock", source_end, true)
     } else {
         MetricLineage::unavailable("incomplete_observed_tof")
     };
@@ -524,8 +679,8 @@ pub fn build_tof_metrics_from_observed(
         has_vpin,
         has_depth,
         has_spread,
-        snapshot.book_update_rate.is_some(),
-        snapshot.sweep_score.is_some(),
+        has_book_rate,
+        has_sweep,
     ]
     .into_iter()
     .filter(|value| *value)
@@ -534,9 +689,21 @@ pub fn build_tof_metrics_from_observed(
     let mut metrics = TofMetrics {
         trade_imbalance,
         trade_imbalance_score: trade_imbalance.abs() * 100.0,
-        vpin_proxy: snapshot.vpin.unwrap_or(0.0).clamp(0.0, 1.0) * 100.0,
-        vpin_bucket_count: snapshot.vpin_bucket_count,
-        vpin_window_volume: snapshot.vpin_window_volume,
+        vpin_proxy: if has_vpin {
+            snapshot.vpin.unwrap_or(0.0) * 100.0
+        } else {
+            0.0
+        },
+        vpin_bucket_count: if has_vpin {
+            snapshot.vpin_bucket_count
+        } else {
+            0
+        },
+        vpin_window_volume: if has_vpin {
+            snapshot.vpin_window_volume
+        } else {
+            0.0
+        },
         bid_depth_withdrawal,
         ask_depth_withdrawal,
         depth_withdrawal_score,
@@ -552,9 +719,17 @@ pub fn build_tof_metrics_from_observed(
         tof_score: 0.0,
         final_risk_score: detector_risk_score,
         metrics_completeness,
-        vpin_zscore: snapshot.vpin_zscore,
-        vpin_percentile: snapshot.vpin_percentile,
-        per_venue_vpin: snapshot.per_venue_vpin.clone(),
+        vpin_zscore: valid_relative_context
+            .then_some(snapshot.vpin_zscore)
+            .flatten(),
+        vpin_percentile: valid_relative_context
+            .then_some(snapshot.vpin_percentile)
+            .flatten(),
+        per_venue_vpin: if has_vpin {
+            snapshot.per_venue_vpin.clone()
+        } else {
+            BTreeMap::new()
+        },
         lineage,
         metric_lineage,
     };
@@ -562,7 +737,7 @@ pub fn build_tof_metrics_from_observed(
         metrics.tof_score = tof_score(&metrics);
         metrics.metric_lineage.insert(
             "hazard".to_string(),
-            MetricLineage::calculated("observed_tof_formula_v1", snapshot.observed_at_ms, true),
+            MetricLineage::calculated("observed_tof_formula_v2_source_clock", source_end, true),
         );
     } else {
         metrics.metric_lineage.insert(
@@ -635,6 +810,51 @@ fn unavailable_tof_metrics(detector_risk_score: u8, reason: &str) -> TofMetrics 
         per_venue_vpin: BTreeMap::new(),
         lineage: MetricLineage::unavailable(reason),
         metric_lineage: BTreeMap::new(),
+    }
+}
+
+fn reject_tof_source(mut lineage: MetricLineage, reason: &str) -> MetricLineage {
+    if lineage.alert_eligible || lineage.unavailable_reason.is_none() {
+        lineage.unavailable_reason = Some(reason.to_string());
+    }
+    lineage.available = false;
+    lineage.fresh = false;
+    lineage.alert_eligible = false;
+    lineage
+}
+
+fn tof_source_lineage(
+    source: &str,
+    source_at_ms: Option<i64>,
+    aligned_with_ms: Option<i64>,
+    candidate_at_ms: i64,
+    now_ms: i64,
+    calculated: bool,
+) -> MetricLineage {
+    let Some(ts) = source_at_ms else {
+        return MetricLineage::unavailable(format!("{source}_timestamp_missing"));
+    };
+    let lineage = if calculated {
+        MetricLineage::calculated(source, ts, true)
+    } else {
+        MetricLineage::observed(source, ts, true)
+    };
+    let reason = if ts <= 0 {
+        Some("source_timestamp_invalid")
+    } else if ts > now_ms.saturating_add(5_000) || ts > candidate_at_ms.saturating_add(5_000) {
+        Some("source_timestamp_future")
+    } else if ts < now_ms.saturating_sub(120_000) || ts < candidate_at_ms.saturating_sub(120_000) {
+        Some("source_stale")
+    } else if aligned_with_ms.is_none_or(|anchor| anchor <= 0 || ts.abs_diff(anchor) > 120_000) {
+        // Compare source endpoints, never volume-clock lookback starts. A long
+        // VPIN history remains usable when its latest completed bucket is fresh.
+        Some("source_endpoint_misaligned")
+    } else {
+        None
+    };
+    match reason {
+        Some(reason) => reject_tof_source(lineage, reason),
+        None => lineage,
     }
 }
 

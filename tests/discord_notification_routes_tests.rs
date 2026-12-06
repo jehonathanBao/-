@@ -1,6 +1,6 @@
 use btc_toxic_flow_monitor_rs::api::discord_notification_routes::{
-    discord_embed_color_from_direction, discord_payload_for_tests, evaluate_discord_alert_gate,
-    normalize_signal_direction, reserve_discord_push_for_tests,
+    build_tof_anomaly_alert_request, discord_embed_color_from_direction, discord_payload_for_tests,
+    evaluate_discord_alert_gate, normalize_signal_direction, reserve_discord_push_for_tests,
     reserve_discord_push_for_tests_with_cooldown, reset_discord_auto_push_for_tests,
     reset_discord_push_limits_for_tests, DiscordAlertMode, DiscordNotificationRequest,
     NormalizedDiscordDirection,
@@ -15,6 +15,436 @@ use btc_toxic_flow_monitor_rs::runtime::{
 use std::{collections::BTreeMap, fs, path::Path};
 
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct RestoredEnv(Vec<(&'static str, Option<String>)>);
+
+impl RestoredEnv {
+    fn set(values: &[(&'static str, &'static str)]) -> Self {
+        let originals = values
+            .iter()
+            .map(|(key, _)| (*key, std::env::var(key).ok()))
+            .collect();
+        for (key, value) in values {
+            std::env::set_var(key, value);
+        }
+        Self(originals)
+    }
+}
+
+impl Drop for RestoredEnv {
+    fn drop(&mut self) {
+        for (key, original) in self.0.drain(..) {
+            if let Some(value) = original {
+                std::env::set_var(key, value);
+            } else {
+                std::env::remove_var(key);
+            }
+        }
+    }
+}
+
+fn tof_anomaly_snapshot() -> ObservedTofSnapshot {
+    let observed_at_ms = chrono::Utc::now().timestamp_millis();
+    ObservedTofSnapshot {
+        symbol: "BTC-PERP".into(),
+        observed_at_ms,
+        source_times: btc_toxic_flow_monitor_rs::runtime::tof_metrics::ObservedTofSourceTimes {
+            flow_trade_at_ms: Some(observed_at_ms),
+            book_at_ms: Some(observed_at_ms),
+            vpin_completed_at_ms: Some(observed_at_ms),
+            vpin_last_trade_at_ms: Some(observed_at_ms),
+            vpin_window_started_at_ms: Some(observed_at_ms - 1000),
+            liquidity_computed_at_ms: Some(observed_at_ms),
+        },
+        buy_volume: 300.0,
+        sell_volume: 100.0,
+        trade_count: 40,
+        window_ms: 5_000,
+        vpin: Some(0.82),
+        vpin_zscore: Some(2.4),
+        vpin_percentile: Some(0.96),
+        vpin_bucket_count: 20,
+        vpin_window_volume: 2_000.0,
+        per_venue_vpin: BTreeMap::new(),
+        bid_depth_withdrawal: None,
+        ask_depth_withdrawal: None,
+        spread_bps: None,
+        book_update_rate: Some(100.0),
+        sweep_score: Some(80.0),
+    }
+}
+
+fn tof_direction_request(
+    buy: f64,
+    sell: f64,
+    bid_withdrawal: Option<f64>,
+    ask_withdrawal: Option<f64>,
+) -> DiscordNotificationRequest {
+    let mut snapshot = tof_anomaly_snapshot();
+    snapshot.buy_volume = buy;
+    snapshot.sell_volume = sell;
+    snapshot.bid_depth_withdrawal = bid_withdrawal;
+    snapshot.ask_depth_withdrawal = ask_withdrawal;
+    snapshot.spread_bps = Some(7.0);
+    let mut request = high_request();
+    request.alert_family = Some("tof_anomaly".into());
+    request.tof_metrics = Some(build_tof_metrics_from_observed(
+        &snapshot,
+        &snapshot.symbol,
+        snapshot.observed_at_ms,
+        snapshot.observed_at_ms,
+        0,
+    ));
+    request
+}
+
+fn tof_direction_fields(request: &DiscordNotificationRequest) -> (String, String, String) {
+    let payload = discord_payload_for_tests(request);
+    let embed = &payload.embeds[0];
+    let field = |name| {
+        embed
+            .fields
+            .iter()
+            .find(|field| field.name == name)
+            .unwrap_or_else(|| panic!("missing TOF field: {name}"))
+            .value
+            .clone()
+    };
+    (
+        embed.title.clone(),
+        field("短线压力方向"),
+        field("方向依据"),
+    )
+}
+
+#[test]
+fn tof_direction_renders_existing_flow_and_book_rules_in_title_and_fields() {
+    let _guard = ENV_LOCK.lock().expect("env lock");
+    let _env = RestoredEnv::set(&[("TOF_DEPTH_WITHDRAWAL_THRESHOLD", "35")]);
+    for (buy, sell, bid, ask, expected, evidence) in [
+        (300.0, 100.0, 12.0, 62.0, "偏多", "+50.0%"),
+        (100.0, 300.0, 62.0, 12.0, "偏空", "-50.0%"),
+        (300.0, 100.0, 62.0, 12.0, "方向未确认", "成交与盘口方向相反"),
+        (300.0, 100.0, 60.0, 62.0, "方向未确认", "双边盘口撤离"),
+        (100.0, 100.0, 12.0, 12.0, "中性", "+0.0%"),
+        (125.0, 75.0, 35.0, 35.0, "中性", "+25.0%"),
+        (75.0, 125.0, 35.0, 35.0, "中性", "-25.0%"),
+    ] {
+        let mut request = tof_direction_request(buy, sell, Some(bid), Some(ask));
+        // Client declarations and cached computed direction cannot override observed inputs.
+        request.side = Some("bearish".into());
+        request.metrics_direction = Some("bearish".into());
+        request.tof_metrics.as_mut().unwrap().metrics_direction = TofDirection::Bearish;
+        let (title, direction, reason) = tof_direction_fields(&request);
+        assert_eq!(direction, expected);
+        assert!(title.ends_with(&format!("· {expected}")), "{title}");
+        assert!(reason.contains(evidence), "{reason}");
+        assert!(reason.contains(&format!("买盘撤离 {bid:.1}%")), "{reason}");
+        assert!(reason.contains(&format!("卖盘撤离 {ask:.1}%")), "{reason}");
+        assert_eq!(
+            discord_payload_for_tests(&request).embeds[0].color,
+            15_548_997
+        );
+    }
+}
+
+#[test]
+fn tof_direction_explains_partial_and_missing_evidence_without_faking_zero() {
+    let _guard = ENV_LOCK.lock().expect("env lock");
+    let _env = RestoredEnv::set(&[("TOF_DEPTH_WITHDRAWAL_THRESHOLD", "35")]);
+    let flow_only = tof_direction_request(300.0, 100.0, None, None);
+    let (_, direction, reason) = tof_direction_fields(&flow_only);
+    assert_eq!(direction, "偏多");
+    assert!(reason.contains("盘口方向证据不可用"), "{reason}");
+    assert!(!reason.contains("撤离 0.0%"));
+
+    let book_only = tof_direction_request(0.0, 0.0, Some(62.0), Some(12.0));
+    let (_, direction, reason) = tof_direction_fields(&book_only);
+    assert_eq!(direction, "偏空");
+    assert!(reason.contains("主动成交方向证据不可用"), "{reason}");
+    assert!(!reason.contains("差占比 +0.0%"));
+
+    let mut unavailable = tof_direction_request(300.0, 100.0, Some(12.0), Some(62.0));
+    unavailable
+        .tof_metrics
+        .as_mut()
+        .unwrap()
+        .metric_lineage
+        .clear();
+    let (_, direction, reason) = tof_direction_fields(&unavailable);
+    assert_eq!(direction, "方向未确认");
+    assert!(reason.contains("有效方向证据不足"));
+    unavailable.tof_metrics = None;
+    assert_eq!(tof_direction_fields(&unavailable).1, "方向未确认");
+}
+
+#[test]
+fn tof_direction_ignores_unverified_expired_inferred_or_invalid_metrics() {
+    use btc_toxic_flow_monitor_rs::runtime::metric_provenance::MetricProvenance;
+    let _guard = ENV_LOCK.lock().expect("env lock");
+    for failure in [
+        "unverified",
+        "expired",
+        "future",
+        "missing_time",
+        "unavailable",
+        "not_fresh",
+        "not_eligible",
+        "inferred",
+        "nan",
+        "infinity",
+        "out_of_range",
+    ] {
+        let mut request = tof_direction_request(300.0, 100.0, Some(12.0), Some(62.0));
+        request.side = Some("bullish".into());
+        request.metrics_direction = Some("bullish".into());
+        if failure == "unverified" {
+            request.server_evidence_verified = false;
+        }
+        let metrics = request.tof_metrics.as_mut().unwrap();
+        for key in ["tradeImbalance", "depth"] {
+            let lineage = metrics.metric_lineage.get_mut(key).unwrap();
+            match failure {
+                "expired" => {
+                    lineage.observed_at_ms = Some(chrono::Utc::now().timestamp_millis() - 120_001)
+                }
+                "future" => {
+                    lineage.observed_at_ms = Some(chrono::Utc::now().timestamp_millis() + 60_000)
+                }
+                "missing_time" => lineage.observed_at_ms = None,
+                "unavailable" => lineage.available = false,
+                "not_fresh" => lineage.fresh = false,
+                "not_eligible" => lineage.alert_eligible = false,
+                "inferred" => lineage.provenance = MetricProvenance::Inferred,
+                _ => (),
+            }
+        }
+        match failure {
+            "nan" => {
+                metrics.trade_imbalance = f64::NAN;
+                metrics.ask_depth_withdrawal = f64::NAN;
+            }
+            "infinity" => {
+                metrics.trade_imbalance = f64::INFINITY;
+                metrics.bid_depth_withdrawal = f64::INFINITY;
+            }
+            "out_of_range" => {
+                metrics.trade_imbalance = 1.01;
+                metrics.bid_depth_withdrawal = -1.0;
+            }
+            _ => (),
+        }
+        let (title, direction, reason) = tof_direction_fields(&request);
+        assert_eq!(direction, "方向未确认", "{failure}");
+        assert!(title.ends_with("· 方向未确认"));
+        assert!(!reason.contains("+50.0%"), "{failure}: {reason}");
+    }
+}
+
+#[test]
+fn tof_direction_rechecks_each_family_independently_at_render_time() {
+    let _guard = ENV_LOCK.lock().expect("env lock");
+    let _env = RestoredEnv::set(&[("TOF_DEPTH_WITHDRAWAL_THRESHOLD", "35")]);
+    let mut request = tof_direction_request(300.0, 100.0, Some(62.0), Some(12.0));
+    assert_eq!(tof_direction_fields(&request).1, "方向未确认");
+    request
+        .tof_metrics
+        .as_mut()
+        .unwrap()
+        .metric_lineage
+        .get_mut("tradeImbalance")
+        .unwrap()
+        .observed_at_ms = Some(chrono::Utc::now().timestamp_millis() - 120_001);
+    let (_, direction, reason) = tof_direction_fields(&request);
+    assert_eq!(direction, "偏空");
+    assert!(reason.contains("主动成交方向证据不可用"));
+    let metrics = request.tof_metrics.as_mut().unwrap();
+    metrics
+        .metric_lineage
+        .get_mut("tradeImbalance")
+        .unwrap()
+        .observed_at_ms = Some(chrono::Utc::now().timestamp_millis());
+    metrics
+        .metric_lineage
+        .get_mut("depth")
+        .unwrap()
+        .alert_eligible = false;
+    let (_, direction, reason) = tof_direction_fields(&request);
+    assert_eq!(direction, "偏多");
+    assert!(reason.contains("盘口方向证据不可用"));
+}
+
+#[test]
+fn tof_anomaly_requires_independent_observed_book_evidence_at_candidate_and_gate() {
+    let _guard = ENV_LOCK.lock().expect("env lock");
+    let _env = RestoredEnv::set(&[
+        ("TOF_DISCORD_ALERT_ENABLED", "true"),
+        ("TOF_DISCORD_VPIN_THRESHOLD", "70"),
+        ("TOF_DISCORD_RELATIVE_VPIN_THRESHOLD", "90"),
+        ("TOF_DISCORD_TOF_THRESHOLD", "75"),
+    ]);
+    let mut snapshot = tof_anomaly_snapshot();
+    let now_ms = snapshot.observed_at_ms;
+    assert!(
+        build_tof_anomaly_alert_request(&snapshot, now_ms).is_none(),
+        "raw and relative VPIN share the trade family"
+    );
+
+    snapshot.bid_depth_withdrawal = Some(0.0);
+    snapshot.ask_depth_withdrawal = Some(62.0);
+    let candidate = build_tof_anomaly_alert_request(&snapshot, now_ms)
+        .expect("fresh observed depth independently confirms trade hazard");
+    assert!(candidate.reason.as_deref().unwrap().contains("depth"));
+    assert!(evaluate_discord_alert_gate(&candidate, DiscordAlertMode::Preview).allowed);
+
+    let mut invalid = build_tof_anomaly_alert_request(&snapshot, now_ms).unwrap();
+    invalid
+        .tof_metrics
+        .as_mut()
+        .unwrap()
+        .metric_lineage
+        .get_mut("depth")
+        .unwrap()
+        .fresh = false;
+    assert_eq!(
+        evaluate_discord_alert_gate(&invalid, DiscordAlertMode::Preview).reason,
+        "independent_evidence_unavailable"
+    );
+    invalid = build_tof_anomaly_alert_request(&snapshot, now_ms).unwrap();
+    invalid
+        .tof_metrics
+        .as_mut()
+        .unwrap()
+        .metric_lineage
+        .remove("depth");
+    assert_eq!(
+        evaluate_discord_alert_gate(&invalid, DiscordAlertMode::Preview).reason,
+        "independent_evidence_unavailable"
+    );
+
+    invalid = build_tof_anomaly_alert_request(&snapshot, now_ms).unwrap();
+    invalid
+        .tof_metrics
+        .as_mut()
+        .unwrap()
+        .metric_lineage
+        .get_mut("depth")
+        .unwrap()
+        .observed_at_ms = Some(now_ms - 120_001);
+    assert_eq!(
+        evaluate_discord_alert_gate(&invalid, DiscordAlertMode::Preview).reason,
+        "independent_evidence_unavailable"
+    );
+    invalid = build_tof_anomaly_alert_request(&snapshot, now_ms).unwrap();
+    invalid
+        .tof_metrics
+        .as_mut()
+        .unwrap()
+        .metric_lineage
+        .get_mut("depth")
+        .unwrap()
+        .observed_at_ms = Some(now_ms + 60_000);
+    assert_eq!(
+        evaluate_discord_alert_gate(&invalid, DiscordAlertMode::Preview).reason,
+        "independent_evidence_unavailable"
+    );
+
+    snapshot.bid_depth_withdrawal = None;
+    snapshot.ask_depth_withdrawal = None;
+    snapshot.spread_bps = Some(7.0);
+    assert!(
+        build_tof_anomaly_alert_request(&snapshot, now_ms).is_some(),
+        "fresh observed wide spread independently confirms trade hazard"
+    );
+    snapshot.spread_bps = Some(4.0);
+    assert!(build_tof_anomaly_alert_request(&snapshot, now_ms).is_none());
+
+    snapshot.spread_bps = None;
+    snapshot.bid_depth_withdrawal = Some(0.0);
+    snapshot.ask_depth_withdrawal = Some(62.0);
+    snapshot.vpin = Some(0.50);
+    snapshot.vpin_percentile = Some(1.2);
+    assert!(
+        build_tof_anomaly_alert_request(&snapshot, now_ms).is_none(),
+        "invalid relative percentile must not be clamped into trade authority"
+    );
+}
+
+#[test]
+fn tof_direction_flows_from_real_candidate_without_changing_gate_or_dedupe() {
+    let _guard = ENV_LOCK.lock().expect("env lock");
+    let _env = RestoredEnv::set(&[
+        ("TOF_DISCORD_ALERT_ENABLED", "true"),
+        ("TOF_DEPTH_WITHDRAWAL_THRESHOLD", "35"),
+        ("TOF_DISCORD_VPIN_THRESHOLD", "70"),
+        ("TOF_DISCORD_RELATIVE_VPIN_THRESHOLD", "90"),
+        ("TOF_DISCORD_TOF_THRESHOLD", "75"),
+    ]);
+    let mut previews = Vec::new();
+    for (buy, sell, bid, ask, expected_side, expected_label) in [
+        (300.0, 100.0, 12.0, 62.0, "bullish", "偏多"),
+        (100.0, 300.0, 62.0, 12.0, "bearish", "偏空"),
+        (300.0, 100.0, 62.0, 12.0, "mixed", "方向未确认"),
+        (100.0, 100.0, 12.0, 12.0, "neutral", "中性"),
+    ] {
+        let mut snapshot = tof_anomaly_snapshot();
+        snapshot.buy_volume = buy;
+        snapshot.sell_volume = sell;
+        snapshot.bid_depth_withdrawal = Some(bid);
+        snapshot.ask_depth_withdrawal = Some(ask);
+        snapshot.spread_bps = Some(7.0);
+        let request = build_tof_anomaly_alert_request(&snapshot, snapshot.observed_at_ms).unwrap();
+        let gate = evaluate_discord_alert_gate(&request, DiscordAlertMode::Preview);
+        assert!(gate.allowed, "{expected_label}: {}", gate.reason);
+        assert_eq!(request.side.as_deref(), Some(expected_side));
+        assert_eq!(request.metrics_direction.as_deref(), Some(expected_side));
+        assert_eq!(request.dedupe_key, request.signal_id);
+        assert_eq!(
+            request.signal_id.as_deref(),
+            Some(format!("tof-anomaly:BTC-PERP:{}", snapshot.observed_at_ms / 60_000).as_str())
+        );
+        let (title, label, _) = tof_direction_fields(&request);
+        assert_eq!(label, expected_label);
+        assert!(title.ends_with(&format!("· {expected_label}")));
+        let payload = discord_payload_for_tests(&request);
+        assert!(
+            payload.content.is_none(),
+            "local preview must not mention anyone"
+        );
+        previews.push(serde_json::json!({"label": label, "previewOnly": true, "payload": payload}));
+    }
+    // Optional local evidence capture only. No transport or Discord client is called.
+    if let Some(directory) = std::env::var_os("TOF_DIRECTION_CAPTURE_DIR") {
+        let directory = std::path::PathBuf::from(directory);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join("local-payload-previews.json"),
+            serde_json::to_vec_pretty(&previews).unwrap(),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn tof_direction_respects_the_existing_depth_threshold_and_fallback() {
+    let _guard = ENV_LOCK.lock().expect("env lock");
+    let request = tof_direction_request(100.0, 100.0, Some(12.0), Some(62.0));
+    for (configured, expected) in [
+        ("80", "中性"),
+        ("62", "中性"),
+        ("61", "偏多"),
+        ("NaN", "偏多"),
+        ("-1", "偏多"),
+        ("0", "偏多"),
+    ] {
+        let _env = RestoredEnv::set(&[("TOF_DEPTH_WITHDRAWAL_THRESHOLD", configured)]);
+        assert_eq!(
+            tof_direction_fields(&request).1,
+            expected,
+            "configured={configured}"
+        );
+    }
+}
 
 #[test]
 fn duplicate_discord_push_is_suppressed_for_same_signal_key() {
@@ -425,10 +855,12 @@ fn unavailable_tof_payload_does_not_claim_sweep_spike_book_or_l2_evidence() {
 #[test]
 fn discord_tof_field_respects_per_metric_lineage() {
     let mut request = high_request();
+    let now_ms = chrono::Utc::now().timestamp_millis();
     let metrics = build_tof_metrics_from_observed(
         &ObservedTofSnapshot {
             symbol: "BTC-PERP".to_string(),
-            observed_at_ms: 10_000,
+            observed_at_ms: now_ms,
+            source_times: tof_anomaly_snapshot().source_times,
             buy_volume: 300.0,
             sell_volume: 100.0,
             trade_count: 40,
@@ -446,8 +878,8 @@ fn discord_tof_field_respects_per_metric_lineage() {
             sweep_score: None,
         },
         "BTC-PERP",
-        9_500,
-        10_000,
+        now_ms - 500,
+        now_ms,
         92,
     );
     assert!(metrics.lineage.alert_eligible);
@@ -461,6 +893,57 @@ fn discord_tof_field_respects_per_metric_lineage() {
     assert!(text.contains("Spread N/A"));
     assert!(!text.contains("Spread 0.0bps"));
     assert!(text.contains("Depth 60"));
+}
+
+#[test]
+fn short_toxic_payload_omits_expired_book_and_trade_claims_despite_fresh_flags() {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let mut snapshot = tof_anomaly_snapshot();
+    snapshot.observed_at_ms = now_ms;
+    snapshot.bid_depth_withdrawal = Some(12.0);
+    snapshot.ask_depth_withdrawal = Some(62.0);
+    snapshot.spread_bps = Some(7.0);
+    let metrics = build_tof_metrics_from_observed(&snapshot, "BTC-PERP", now_ms, now_ms, 92);
+    let mut request = high_request();
+    request.tof_score = Some(metrics.tof_score);
+    request.tof_metrics = Some(metrics);
+
+    let fresh = serde_json::to_string(&discord_payload_for_tests(&request)).unwrap();
+    assert!(fresh.contains("VPIN 82"));
+    assert!(fresh.contains("Spread 7.0bps"));
+    assert!(fresh.contains("Depth 62"));
+    assert!(fresh.contains("当前观察到较宽价差"));
+    assert!(fresh.contains("近端盘口深度快速消失"));
+
+    let stale = request.tof_metrics.as_mut().unwrap();
+    for key in ["vpin", "tradeImbalance", "depth", "spread"] {
+        let lineage = stale.metric_lineage.get_mut(key).unwrap();
+        assert!(lineage.fresh && lineage.alert_eligible);
+        lineage.observed_at_ms = Some(now_ms - 120_001);
+    }
+    let expired = serde_json::to_string(&discord_payload_for_tests(&request)).unwrap();
+    for absent in ["VPIN N/A", "Imbalance N/A", "Spread N/A", "Depth N/A"] {
+        assert!(
+            expired.contains(absent),
+            "expired metric should show {absent}"
+        );
+    }
+    for claim in [
+        "当前观察到较宽价差",
+        "近端盘口深度快速消失",
+        "主动成交方向不平衡",
+    ] {
+        assert!(
+            !expired.contains(claim),
+            "expired metric must not claim {claim}"
+        );
+    }
+    request.tof_metrics.as_mut().unwrap().lineage.observed_at_ms = Some(now_ms - 120_001);
+    let expired_composite = serde_json::to_string(&discord_payload_for_tests(&request)).unwrap();
+    assert!(
+        !expired_composite.contains("TOF 指标"),
+        "expired overall TOF lineage must hide the composite metric block"
+    );
 }
 
 #[test]

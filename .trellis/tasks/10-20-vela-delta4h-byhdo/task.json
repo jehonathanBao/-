@@ -1,0 +1,8 @@
+{
+  "title": "Show strict threshold Delta labels on 1h and 4h under shared hide preference",
+  "slug": "vela-delta4h",
+  "status": "completed",
+  "assignee": "byhdo",
+  "type": "frontend",
+  "subtasks": []
+}

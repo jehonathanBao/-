@@ -49,6 +49,8 @@ class BlockedXMLHttpRequest {
 }
 
 globalThis.XMLHttpRequest = BlockedXMLHttpRequest;
+// Real transports are provided by each WS test, never by the test environment.
+globalThis.WebSocket = class { constructor() { throw new Error('Network disabled in tests: WebSocket'); } };
 if (typeof window !== "undefined") {
   Object.defineProperty(window, "XMLHttpRequest", {
     configurable: true,

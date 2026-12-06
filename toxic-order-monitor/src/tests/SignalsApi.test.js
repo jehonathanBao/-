@@ -1,7 +1,15 @@
 import axios from "axios";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { evaluateDiscordAlertGate } from "../api/alertGate.js";
-import { fetchSignals, fetchSignalsSnapshot, mapInboxItemToSignal, runtimeFromPayload } from "../api/signals.js";
+import { deliveryFromPayload, fetchSignals, fetchSignalsSnapshot, mapInboxItemToSignal, runtimeFromPayload } from "../api/signals.js";
+
+it("delivery status preserves unknown and rejects invalid counts", () => {
+  expect(deliveryFromPayload({})).toBeNull();
+  expect(deliveryFromPayload({ delivery: { mode: "guarded", status: "blocked", quarantinedUncertainCount: 3 } }))
+    .toEqual({ mode: "guarded", status: "blocked", quarantinedUncertainCount: 3 });
+  expect(deliveryFromPayload({ delivery: { mode: "guarded", status: "ready", quarantinedUncertainCount: -1 } }).quarantinedUncertainCount).toBeNull();
+  expect(deliveryFromPayload({ delivery: { mode: "guarded", status: "unexpected", quarantinedUncertainCount: 0 } })).toBeNull();
+});
 
 vi.mock("axios", () => ({
   default: {

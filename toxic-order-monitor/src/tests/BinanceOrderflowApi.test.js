@@ -27,8 +27,9 @@ describe("Binance orderflow API", () => {
 
     await fetchBinanceOrderflow({ symbol: "BTCUSDT", interval: "5m", limit: 100 });
 
-    expect(axios.get).toHaveBeenCalledWith("/api/binance/orderflow", {
+    expect(axios.get).toHaveBeenCalledWith("/api/binance/orderflow", expect.objectContaining({
       params: { symbol: "BTCUSDT", interval: "5m", limit: 100 },
-    });
+      signal: expect.any(AbortSignal), timeout: 50,
+    }));
   });
 });

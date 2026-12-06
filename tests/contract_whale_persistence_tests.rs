@@ -220,7 +220,7 @@ fn v4_forecast_snapshot_is_immutable_for_same_event_and_version() {
 }
 
 #[test]
-fn canonical_impact_filter_uses_versioned_event_grade_and_fails_missing_to_c() {
+fn canonical_impact_filter_uses_behavior_version_and_keeps_missing_unrated() {
     let store = temp_store("contract-whale-canonical-impact-filter");
     let mut legacy_s_without_assessment = sample_s_signal();
     legacy_s_without_assessment.id = "contract-whale:BTC:15:1700000015002:legacy-s".to_string();
@@ -239,13 +239,20 @@ fn canonical_impact_filter_uses_versioned_event_grade_and_fails_missing_to_c() {
         .unwrap();
     store
         .with_write_connection(|conn| {
+            // BTC letters now require the behavior policy and source-owned
+            // canonical version; an old size score is not a behavior grade.
+            let version=btc_toxic_flow_monitor_rs::contract_whale_monitor::behavior_grade::canonical_grade_version("BTC","cwm_impact_v3_1");
+            let evidence=serde_json::json!({"behaviorRating":{"policyVersion":"btc_behavior_grade_v1","sourceEventId":canonical_s.id}});
             conn.execute(
                 "INSERT INTO contract_event_impact_grades
                  (event_id, grade_version, episode_id, symbol, grade, state, reason_codes_json,
                   evidence_json, assessed_at_ms, created_at_ms, updated_at_ms)
-                 VALUES (?1, 'cwm_impact_v3_1', ?1, 'BTC', 'S', 'confirmed', '[]', '{}', ?2, ?2, ?2)",
-                rusqlite::params![canonical_s.id, canonical_s.ts],
+                 VALUES (?1, ?3, ?1, 'BTC', 'S', 'confirmed', '[]', ?4, ?2, ?2, ?2)",
+                rusqlite::params![canonical_s.id, canonical_s.ts,version,evidence.to_string()],
             )?;
+            conn.execute("INSERT INTO contract_event_impact_grades (event_id,grade_version,episode_id,symbol,grade,state,reason_codes_json,evidence_json,assessed_at_ms,created_at_ms,updated_at_ms)
+                VALUES(?1,'cwm_impact_v3_1',?1,'BTC','S','confirmed','[]','{}',?2,?2,?2)",
+                rusqlite::params![legacy_s_without_assessment.id,legacy_s_without_assessment.ts])?;
             Ok(())
         })
         .unwrap();
@@ -254,7 +261,7 @@ fn canonical_impact_filter_uses_versioned_event_grade_and_fails_missing_to_c() {
         .query_contract_whale_signals(&ContractWhaleSignalQuery {
             symbol: Some("BTC".to_string()),
             impact_level: Some("S".to_string()),
-            impact_grade_version: Some("cwm_impact_v3_1".to_string()),
+            impact_grade_version: Some(btc_toxic_flow_monitor_rs::contract_whale_monitor::behavior_grade::canonical_grade_version("BTC","cwm_impact_v3_1")),
             limit: 10,
             ..ContractWhaleSignalQuery::default()
         })
@@ -266,13 +273,19 @@ fn canonical_impact_filter_uses_versioned_event_grade_and_fails_missing_to_c() {
         .query_contract_whale_signals(&ContractWhaleSignalQuery {
             symbol: Some("BTC".to_string()),
             impact_level: Some("C".to_string()),
-            impact_grade_version: Some("cwm_impact_v3_1".to_string()),
+            impact_grade_version: Some(btc_toxic_flow_monitor_rs::contract_whale_monitor::behavior_grade::canonical_grade_version("BTC","cwm_impact_v3_1")),
             limit: 10,
             ..ContractWhaleSignalQuery::default()
         })
         .unwrap();
-    assert_eq!(fail_closed_c_rows.len(), 1);
-    assert_eq!(fail_closed_c_rows[0].id, legacy_s_without_assessment.id);
+    assert!(fail_closed_c_rows.is_empty(),"missing behavior evidence is UNRATED, not grade C");
+    let unrated_rows=store.query_contract_whale_signals(&ContractWhaleSignalQuery{
+        symbol:Some("BTC".into()),impact_level:Some("UNRATED".into()),
+        impact_grade_version:Some(btc_toxic_flow_monitor_rs::contract_whale_monitor::behavior_grade::canonical_grade_version("BTC","cwm_impact_v3_1")),
+        limit:10,..ContractWhaleSignalQuery::default()
+    }).unwrap();
+    assert_eq!(unrated_rows.len(),1);
+    assert_eq!(unrated_rows[0].id,legacy_s_without_assessment.id);
 }
 
 #[test]
@@ -724,8 +737,10 @@ fn main_force_anonymous_execution_evidence_survives_persistence() {
     let store = temp_store("binance-execution-evidence");
     let mut signal = sample_s_signal();
     signal.passive_execution = Some(btc_toxic_flow_monitor_rs::contract_whale_monitor::passive_execution::PassiveExecutionEvidence {
+            discovery: None,
         version:"binance_passive_v1".into(),status:"insufficient_evidence".into(),side:"unknown".into(),
         window_sec:signal.window_sec, assessed_at_ms:signal.ts,coverage:0.25,
+        coverage_semantics:"activity_slot_coverage_not_feed_completeness".into(),
         independent_bins:1,matched_notional_usd:100_000.0,replenished_notional_usd:0.0,
         reasons:vec!["anonymous_evidence_not_account_identity".into()],
     });

@@ -25,6 +25,11 @@ async fn service_updates_progress_and_completed_count() {
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     assert_eq!(service.get_state().metrics.completed_bucket_count, 1);
 
+    let read_later = serde_json::to_value(service.get_state()).expect("state json");
+    assert_eq!(read_later["sourceTimes"]["latestCompletedBucketEndMs"], 2);
+    assert_eq!(read_later["sourceTimes"]["lastTradeAtMs"], 2);
+    assert!(read_later["sourceTimes"]["computedAtMs"].as_i64().unwrap() > 2);
+
     service.stop();
 }
 

@@ -25,18 +25,18 @@ pub fn aggregate_1s_buckets(trades: &[ContractTrade]) -> Vec<ContractFlowBucket>
     // avoiding per-trade lock/clone overhead, this prevents a single bucket
     // batch from mixing source roles if configuration changes mid-aggregation.
     let config = contract_whale_runtime_config();
-    let mut buckets: BTreeMap<(i64, String, String), ContractFlowBucket> = BTreeMap::new();
+    let mut buckets: BTreeMap<(i64, &str, &str), ContractFlowBucket> = BTreeMap::new();
     for trade in trades {
         let ts_bucket = trade.ts - (trade.ts % 1000);
-        let exchange = trade.exchange.as_key().to_string();
-        let key = (ts_bucket, exchange.clone(), trade.symbol.clone());
+        let exchange = trade.exchange.as_key();
+        let key = (ts_bucket, exchange, trade.symbol.as_str());
         let source_role = config
-            .exchange_platform(&exchange)
+            .exchange_platform(exchange)
             .map(|platform| platform.market_role(ContractWhaleMarketType::Perp))
             .unwrap_or_default();
         let bucket = buckets.entry(key).or_insert_with(|| ContractFlowBucket {
             ts_bucket,
-            exchange,
+            exchange: exchange.to_string(),
             symbol: trade.symbol.clone(),
             market_type: ContractWhaleMarketType::Perp,
             source_role,

@@ -128,7 +128,7 @@ fn cohort_weight(signal: &ContractWhaleSignal, outcome: &ContractWhaleHorizonOut
     0.20
 }
 
-fn weighted_quantile(values: &[(f64, f64)], q: f64) -> Option<f64> {
+pub(super) fn weighted_quantile(values: &[(f64, f64)], q: f64) -> Option<f64> {
     let mut values = values
         .iter()
         .copied()
@@ -428,7 +428,7 @@ pub fn build_hybrid_forecast(
     } else if effective_total < 300.0 {
         "hybrid"
     } else {
-        "historical_validated"
+        "historical_observed"
     }
     .to_string();
     forecast.model_weight = 1.0 - sample_weight;

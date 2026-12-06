@@ -1,0 +1,21 @@
+{
+  "name": "vela-selfhosted",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-hosted TradingView alternative built on @luxalgo/vela (Apache-2.0)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@luxalgo/vela": "^0.8.4",
+    "@luxalgo/vela-pinets": "^0.2.16",
+    "pinets": "^0.11.1"
+  },
+  "devDependencies": {
+    "typescript": "~5.9.3",
+    "vite": "^8.1.5"
+  }
+}

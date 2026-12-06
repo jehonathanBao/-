@@ -36,6 +36,17 @@ server {
     return 404;
   }
 
+  location ^~ /api/alt-anomaly/ {
+    limit_except GET { deny all; }
+    resolver 127.0.0.11 valid=30s;
+    set $bacm_backend bacm-anomaly:3011;
+    proxy_pass http://$bacm_backend;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 10s;
+  }
+
   location /api/ {
     if ($request_method = POST) {
       return 403;

@@ -105,6 +105,13 @@ export function normalizeCascade(payload = {}, requestedSymbol = DEFAULT_SYMBOL)
     riskZone: Array.isArray(payload.riskZone) ? payload.riskZone.map(numberOrNull) : null,
     signals: normalizeStringArray(payload.signals),
     components: normalizeCascadeComponents(payload.components),
+    featureBasis: {
+      volumeSpike: stringOrNull(payload.featureBasis?.volumeSpike),
+      liquidityGap: stringOrNull(payload.featureBasis?.liquidityGap),
+      depthWithdrawal: stringOrNull(payload.featureBasis?.depthWithdrawal),
+    },
+    forecastSupported: payload.forecastSupported === true,
+    scoreBasis: stringOrNull(payload.scoreBasis),
     readOnly: booleanOrNull(payload.readOnly),
     runtimeModified: booleanOrNull(payload.runtimeModified),
   };
@@ -127,6 +134,9 @@ export function normalizeLiquidityGap(payload = {}, requestedSymbol = DEFAULT_SY
     symbol: normalizeSymbol(payload.symbol || requestedSymbol),
     belowPrice: clamp01(payload.belowPrice),
     abovePrice: clamp01(payload.abovePrice),
+    bidDepthWithdrawal: clamp01(payload.bidDepthWithdrawal),
+    askDepthWithdrawal: clamp01(payload.askDepthWithdrawal),
+    featureBasis: stringOrNull(payload.featureBasis),
     dominantGap: stringOrNull(payload.dominantGap)?.toUpperCase() ?? null,
     signals: normalizeStringArray(payload.signals),
     readOnly: booleanOrNull(payload.readOnly),
@@ -253,7 +263,7 @@ function isValidLeverageMap(payload) {
 }
 
 function isValidLiquidityGap(payload) {
-  return isRecord(payload) && numberOrNull(payload.belowPrice) !== null && numberOrNull(payload.abovePrice) !== null && stringOrNull(payload.dominantGap) !== null;
+  return isRecord(payload) && stringOrNull(payload.dominantGap) !== null;
 }
 
 function isValidRegime(payload) {

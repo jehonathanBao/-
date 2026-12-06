@@ -8,6 +8,58 @@ const BTC_MIN_PUSH_TOTAL_VOLUME_BTC: f64 = 500.0;
 const ETH_MIN_PUSH_TOTAL_VOLUME_BTC: f64 = 30_000.0;
 const BTC_MIN_DISPLAY_TOTAL_VOLUME_BTC: f64 = 500.0;
 
+/// Shared default event-tape visibility; grades are descriptive, not a filter.
+pub fn contract_event_hidden_reason(
+    signal: &ContractWhaleSignal,
+    display_volume: f64,
+) -> Option<&'static str> {
+    if signal.price_deviation_filtered {
+        Some("price_deviation_gt_5pct")
+    } else if !signal.event_quality.valid
+        || !signal.event_quality.quality_score.is_finite()
+        || !display_volume.is_finite()
+        || display_volume <= 0.0
+        || !signal.total_volume_btc.is_finite()
+        || !signal.net_volume_btc.is_finite()
+        || !signal.total_notional_usd.is_finite()
+    {
+        Some("bad_quality")
+    } else if !meets_contract_whale_display_total_volume(&signal.symbol, display_volume) {
+        Some("below_display_volume_threshold")
+    } else if is_eth_contract_symbol(&signal.symbol) {
+        eth_event_tape_hidden_reason(signal)
+    } else {
+        None
+    }
+}
+
+fn eth_event_tape_hidden_reason(signal: &ContractWhaleSignal) -> Option<&'static str> {
+    let config = contract_whale_runtime_config();
+    let policy = &config.event_tape_visibility;
+    if !policy.valid() { return Some("eth_event_tape_invalid_configuration"); }
+    if !config.impact_grade_v3.enabled { return Some("eth_robust_percentile_evidence_missing"); }
+    let Some(usd) = signal.event_lifecycle.unique_turnover_notional_usd
+        .filter(|value| signal.event_lifecycle.unique_turnover_available && value.is_finite() && *value > 0.0)
+    else { return Some("eth_unique_turnover_evidence_missing"); };
+    if usd < policy.eth_min_unique_turnover_usd { return Some("eth_below_unique_turnover_threshold"); }
+    let Some(evidence) = signal.impact_evidence.as_ref() else { return Some("eth_robust_percentile_evidence_missing"); };
+    let profile = |value: &str| if value.trim().is_empty() { "default".to_string() } else { value.trim().to_ascii_lowercase() };
+    let aligned_version = signal.impact_grade_version.as_deref() == Some(config.impact_grade_v3.grade_version.as_str())
+        || super::volume_grade_runtime::volume_signal_is_valid(signal,false);
+    let aligned = aligned_version
+        && evidence.baseline_context.as_ref().is_some_and(|context|
+            context.window_sec == signal.window_sec
+                && profile(&context.threshold_profile) == profile(&signal.threshold_profile)
+                && context.policy_version == super::impact_grade::IMPACT_BASELINE_POLICY_VERSION
+                && context.required_samples > 0 && evidence.baseline_sample_count >= context.required_samples)
+        && evidence.materiality_policy.as_ref().is_some_and(|materiality| materiality.symbol == signal.symbol);
+    if !aligned { return Some("eth_robust_percentile_evidence_mismatch"); }
+    let Some(percentile) = evidence.robust_percentile.filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
+    else { return Some("eth_robust_percentile_evidence_missing"); };
+    if percentile < policy.eth_min_robust_percentile { return Some("eth_below_robust_percentile_threshold"); }
+    None
+}
+
 pub fn build_contract_whale_discord_preview(signal: &ContractWhaleSignal) -> serde_json::Value {
     serde_json::json!({
         "symbol": signal.symbol,

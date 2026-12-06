@@ -51,7 +51,7 @@ pub async fn run(service: SpotWhaleService) {
                     match message {
                         Ok(message) => {
                             if let Ok(text) = message.to_text() {
-                                if !handle_message(text, &service) {
+                                if !handle_message(text, &service).await {
                                     break;
                                 }
                             }
@@ -84,7 +84,7 @@ fn enabled_products() -> Vec<&'static str> {
     products
 }
 
-fn handle_message(text: &str, service: &SpotWhaleService) -> bool {
+async fn handle_message(text: &str, service: &SpotWhaleService) -> bool {
     let Ok(payload) = serde_json::from_str::<serde_json::Value>(text) else {
         service.set_exchange_status(
             SpotExchange::Coinbase,
@@ -114,7 +114,7 @@ fn handle_message(text: &str, service: &SpotWhaleService) -> bool {
     }
     for trade in normalize_coinbase_market_trades_json(&payload) {
         if spot_whale_runtime_config().symbol_enabled(&trade.symbol) {
-            service.ingest_live_trade(trade);
+            service.ingest_live_trade(trade).await;
         }
     }
     true
@@ -132,8 +132,8 @@ mod tests {
 
     use super::handle_message;
 
-    #[test]
-    fn coinbase_heartbeat_reconnects_when_market_trades_are_stale() {
+    #[tokio::test]
+    async fn coinbase_heartbeat_reconnects_when_market_trades_are_stale() {
         let service = SpotWhaleService::new(true, true, now_ms().saturating_sub(120_000), None);
         service.ingest_trade(SpotTrade {
             ts: now_ms().saturating_sub(120_000),
@@ -147,7 +147,7 @@ mod tests {
             trade_id: Some("old".to_string()),
         });
 
-        let keep_reading = handle_message(r#"{"channel":"heartbeats"}"#, &service);
+        let keep_reading = handle_message(r#"{"channel":"heartbeats"}"#, &service).await;
 
         assert!(!keep_reading);
         let summary = service.summary("BTC");

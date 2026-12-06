@@ -1,9 +1,11 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import ContractWhaleMonitor from "../components/ContractWhaleMonitor.jsx";
+import ContractWhaleMonitor, { ContractWhaleDetailModal } from "../components/ContractWhaleMonitor.jsx";
+import { savedBtcRatingEvidence } from "./btcRatingFixtures.js";
+import { volumeRatedSignal } from "./volumeRatingFixtures.js";
 import {
   fetchContractEventDebugCounts,
   fetchContractEvents,
@@ -16,6 +18,7 @@ import {
   fetchContractWhaleSummary,
   fetchContractWhaleIntelligenceTerminal,
   fetchContractWhaleTradingDecisions,
+  fetchContractWhaleV42Gate,
   fetchFinalEvents,
   fetchFinalEventsV2,
 } from "../api/contractWhale.js";
@@ -322,7 +325,7 @@ vi.mock("../api/contractWhale.js", () => ({
           pressureZone: {
             lowPrice: 69810,
             highPrice: 69950,
-            label: "69,810 - 69,950",
+            label: "估算参考风险带 69,810 - 69,950（需确认）",
           },
           riskBoundary: {
             priceLevel: 69640,
@@ -1235,15 +1238,347 @@ vi.mock("../api/contractWhale.js", () => ({
 }));
 
 describe("ContractWhaleMonitor", () => {
-  it('provides an event timeline and a full-width research workspace', async () => {
+  async function renderImpactAssessment(overrides) {
+    const finalEventsResponse = await fetchFinalEventsV2.getMockImplementation()();
+    const item = {
+      ...finalEventsResponse.active[0],
+      impactGradeVersion: "cwm_impact_v3_5",
+      ...overrides,
+    };
+    fetchFinalEventsV2.mockResolvedValueOnce({ ...finalEventsResponse, active: [item], closed: [] });
+    const historyResponse = await fetchContractEvents.getMockImplementation()();
+    fetchContractEvents.mockResolvedValueOnce({ ...historyResponse, items: [item] });
+    const latestResponse = await fetchContractWhaleLatest.getMockImplementation()();
+    fetchContractWhaleLatest.mockResolvedValueOnce({ ...latestResponse, items: [item] });
+    render(<ContractWhaleMonitor lockedSymbol={overrides.symbol || "BTC"} />);
+    return screen.findByTestId("raw-contract-whale-signals");
+  }
+
+  it.each(["BTC", "ETH"])("uses a neutral display-volume header for %s deduplicated turnover larger than the peak window", async (symbol) => {
+    const finalResponse = await fetchFinalEventsV2.getMockImplementation()();
+    const item = { ...finalResponse.active[0], symbol, quantityUnit: symbol, baseAsset: symbol,
+      displayVolumeBtc: 6841, displayVolumeLabel: `真实去重换手 ${symbol}`,
+      eventLifecycle: { ...finalResponse.active[0].eventLifecycle, latestWindowVolumeBtc: 400,
+        peakWindowVolumeBtc: 577, uniqueTurnoverBtc: 6841, uniqueTurnoverAvailable: true } };
+    fetchFinalEventsV2.mockResolvedValueOnce({ ...finalResponse, active: [item], closed: [{ ...item,
+      id: "deduplicated-closed", eventId: "deduplicated-closed", finalEventId: "deduplicated-closed", status: "closed",
+      eventLifecycle: { ...item.eventLifecycle, eventId: "deduplicated-closed", status: "closed" } }] });
+    const historyResponse = await fetchContractEvents.getMockImplementation()();
+    fetchContractEvents.mockResolvedValueOnce({ ...historyResponse, items: [item] });
+    const latestResponse = await fetchContractWhaleLatest.getMockImplementation()();
+    fetchContractWhaleLatest.mockResolvedValueOnce({ ...latestResponse, items: [item] });
+    render(<ContractWhaleMonitor lockedSymbol={symbol} />);
+    for (const testId of ["raw-contract-whale-signals", "raw-contract-whale-signals-active", "raw-contract-whale-signals-closed"]) {
+      const table = await screen.findByTestId(testId);
+      const header = within(table).getByRole("columnheader", { name: `展示量 ${symbol}` });
+      expect(header).toHaveAttribute("title", expect.stringContaining("行内来源"));
+      expect(header).toHaveAttribute("title", expect.stringContaining("实际去重换手"));
+      expect(header).toHaveAttribute("title", expect.stringContaining("峰值回退"));
+      expect(header).toHaveAttribute("title", expect.stringContaining("最新窗口"));
+      expect(table).toHaveTextContent(`6,841 ${symbol}`);
+      expect(table).toHaveTextContent(`峰值 577 ${symbol}`);
+      expect(table).toHaveTextContent(`展示量：真实去重换手 ${symbol}`);
+      expect(within(table).queryByRole("columnheader", { name: `峰值窗口流量 ${symbol}` })).not.toBeInTheDocument();
+      expect(within(table).queryByRole("columnheader", { name: `窗口总流量 ${symbol}` })).not.toBeInTheDocument();
+    }
+  });
+
+  it("shows a confirmed event grade with its actual short-window baseline coverage", async () => {
+    const tape = await renderImpactAssessment({
+      impactGrade: "A",
+      impactLevel: "A",
+      impactGradeState: "confirmed",
+      assessmentStatus: "graded",
+      impactReasonCodes: ["a_major_confirmed_event"],
+      impactEvidence: {
+        baselineSampleCount: 1_305,
+        baselineContext: { windowSec: 900, requiredSamples: 672 },
+      },
+    });
+
+    expect(tape).toHaveTextContent("事件重要性 A");
+    expect(tape).toHaveTextContent("已确认");
+    expect(tape).toHaveTextContent("基线 1,305/672 · 15 分钟");
+  });
+
+  it("uses canonical behavior letters and separates legacy size diagnostics from confirmation", async () => {
+    const tape = await renderImpactAssessment({impactGrade:"B",impactLevel:"B",impactGradeState:"confirmed",assessmentStatus:"graded",
+      impactGradeVersion:"cwm_impact_v3_5_btc_behavior_v1",impactEvidence:{...savedBtcRatingEvidence(),behaviorRating:{
+        policyVersion:"btc_behavior_grade_v1",behavior:"persistent_buy_pressure",processState:"waiting",
+        qualifiedIndependentWindows:1,closedMinuteBins:0,causalCutoffMs:1_791_234_000_000,marketImpactGrade:"S"}}});
+    expect(tape).toHaveTextContent("行为评级 B");
+    expect(tape).toHaveTextContent("行为候选 · 等待独立确认");
+    expect(tape).toHaveTextContent("持续主动买压");
+    expect(tape).not.toHaveTextContent("主力拉盘");
+    expect(tape).not.toHaveTextContent("距 A 缺：Robust Z");
+    await userEvent.click(within(tape).getByRole("button", { name: /查看主力合约信号详情/ }));
+    const dialog=await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("行为主评级依据");
+    expect(dialog).toHaveTextContent("旧市场重要性诊断 S");
+    expect(dialog).toHaveTextContent("金额与旧市场重要性不能单独确认行为");
+  });
+
+  it.each([
+    ["C", "1–5m", "BTC", 300], ["B", "15m", "BTC", 900],
+    ["A", "1h", "ETH", 300], ["S", "4h 候选", "BTC", 300],
+  ])("shows server volume rating %s as %s with native %s quantities", async (grade, timeframe, symbol, windowSec) => {
+    const volume = volumeRatedSignal({ grade, symbol, windowSec });
+    volume.impactEvidence.behaviorRating = { policyVersion: "btc_behavior_grade_v1", behavior: "persistent_buy_pressure", marketImpactGrade: "S" };
+    const tape = await renderImpactAssessment(volume);
+    expect(tape).toHaveTextContent(`量能评级 ${grade}`);
+    expect(tape).toHaveTextContent(timeframe);
+    expect(tape).toHaveTextContent("粗估");
+    expect(tape).toHaveTextContent(`${windowSec / 60}min 累计`);
+    expect(tape).toHaveTextContent(`总量 ${symbol === "ETH" ? "80,000 ETH" : "3,000 BTC"}`);
+    expect(tape).toHaveTextContent(`绝对净差 ${symbol === "ETH" ? "25,000 ETH" : "1,200 BTC"}`);
+    expect(tape).not.toHaveTextContent("行为评级");
+    expect(tape).not.toHaveTextContent("行为候选 · 等待独立确认");
+    await userEvent.click(within(tape).getByRole("button", { name: /查看主力合约信号详情/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("量能主评级依据");
+    expect(dialog).toHaveTextContent("非统计校准、盈利概率或未来剩余波幅");
+    expect(dialog).toHaveTextContent("原行为评级诊断");
+    expect(dialog).not.toHaveTextContent("B/A 由行为证据决定");
+    if (grade === "S") expect(dialog).toHaveTextContent("4h 候选 / 外推");
+  });
+
+  it.each(["unrated", "unknown", "malformed"])("keeps %s volume evidence visibly unrated without old behavior fallback", async (mode) => {
+    const volume = volumeRatedSignal({ grade: mode === "unrated" ? null : "S" });
+    volume.impactEvidence.behaviorRating = { policyVersion: "btc_behavior_grade_v1", behavior: "persistent_buy_pressure", marketImpactGrade: "S" };
+    if (mode === "unknown") volume.impactEvidence.volumeRating.policyVersion = "unknown_volume_policy";
+    if (mode === "malformed") volume.impactEvidence.volumeRating.selectedWindowSec = 5;
+    const tape = await renderImpactAssessment(volume);
+    expect(tape).toHaveTextContent("量能未评级");
+    expect(tape).not.toHaveTextContent("量能评级 S");
+    expect(tape).not.toHaveTextContent("行为评级");
+    expect(tape).not.toHaveTextContent("持续主动买压");
+    expect(tape).toHaveTextContent(mode === "unrated" ? "低于最低参考量" : "量能证据不可用或不一致");
+  });
+
+  it.each([
+    ["volume_window_coverage_below_minimum", "活跃秒覆盖不足"],
+    ["volume_window_gap_exceeds_limit", "窗口断流间隔过长"],
+    ["volume_conflicting_duplicate_second", "重复秒桶存在冲突"],
+    ["volume_source_direction_conflict", "源事件方向冲突"],
+    ["volume_window_incomplete", "累计窗口尚未完成"],
+  ])("renders the backend unavailable reason %s in Chinese", async (reason, label) => {
+    const item = volumeRatedSignal({ grade: null });
+    item.impactEvidence.volumeRating.reasonCodes = [reason];
+    const tape = await renderImpactAssessment(item);
+    expect(tape).toHaveTextContent("量能未评级");
+    expect(tape).toHaveTextContent(label);
+  });
+
+  it("shows saved B-to-A evidence, distinct flow quantities and an isolated shadow assessment", async () => {
+    const tape = await renderImpactAssessment({
+      impactGrade: "B", impactLevel: "B", impactGradeState: "confirmed", assessmentStatus: "graded",
+      impactScore: 0.62, dynamicMultiple: 9.4, impactEvidence: savedBtcRatingEvidence(),
+      displayVolumeBtc: 8200, displayVolumeLabel: "峰值窗口流量 BTC", volumeSemantics: "peak_window",
+      netVolumeBtc: 5000,
+    });
+    expect(tape).toHaveTextContent("事件重要性 B");
+    expect(tape).toHaveTextContent("诊断分 62/100");
+    expect(tape).not.toHaveTextContent("0.62x");
+    expect(tape).toHaveTextContent("成交异常 94/100");
+    expect(tape).toHaveTextContent("市场影响 41/100");
+    expect(tape).toHaveTextContent("距 A 缺：Robust Z 3.13 / ≥4");
+    expect(tape).toHaveTextContent("展示量：峰值窗口流量 BTC");
+    expect(tape).toHaveTextContent("评级 episode：6,841 BTC · 原始去重");
+    expect(tape).toHaveTextContent("净买卖差 = 主动买 − 主动卖");
+    await userEvent.click(within(tape).getByRole("button", { name: /查看主力合约信号详情/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("评级 episode 起止");
+    expect(dialog).toHaveTextContent("评级 episode 净量");
+    expect(dialog).toHaveTextContent("3,100 BTC");
+    expect(dialog).toHaveTextContent("2,500 BTC 或 $150M");
+    expect(dialog).toHaveTextContent("实际值 / 保存门槛");
+    expect(dialog).toHaveTextContent("方向流或价格确认");
+    expect(dialog).toHaveTextContent("方向流满足替代条件");
+    expect(dialog).toHaveTextContent("方向流替代评分94 / ≥80");
+    expect(dialog).toHaveTextContent("净量 / 总量替代比（0–1）0.45 / ≥0.3");
+    expect(dialog).toHaveTextContent("保存的真实去重换手量");
+    expect(dialog).toHaveTextContent("6,841 BTC · $452M");
+    expect(dialog).toHaveTextContent("最大窗口样本 1,344");
+    expect(dialog).toHaveTextContent("尾部目标 10,000 · 当前容量不可达");
+    expect(dialog).toHaveTextContent("影子研究 · 不用于推送");
+    expect(dialog).toHaveTextContent("候选 A · provisional");
+    expect(dialog).toHaveTextContent("主规则 A Z 4 → 候选 A Z 2.71");
+    expect(dialog).toHaveTextContent("promotionAllowed=false");
+    expect(within(dialog).queryByRole("button", { name: /切换主规则|启用影子|启用通知/ })).not.toBeInTheDocument();
+  });
+
+  it("does not fill missing historical inputs or thresholds in the rating detail", async () => {
+    const tape = await renderImpactAssessment({
+      impactGrade: "C", impactLevel: "C", impactGradeState: "confirmed", assessmentStatus: "graded",
+      impactEvidence: {}, dynamicMultiple: 9.4, impactScore: null,
+    });
+    await userEvent.click(within(tape).getByRole("button", { name: /查看主力合约信号详情/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("历史输入未记录");
+    expect(dialog).toHaveTextContent("逐级检查未记录，不能推测历史门槛");
+    expect(dialog).not.toHaveTextContent("诊断分 940/100");
+    expect(dialog).not.toHaveTextContent("候选 A Z");
+  });
+
+  it("shows zero saved inputs and blocked shadows without manufacturing a grade or sources", async () => {
+    const impactEvidence = savedBtcRatingEvidence();
+    Object.assign(impactEvidence.assessmentInputs, { totalVolumeNative: 0, netVolumeNative: 0, totalNotionalUsd: 0,
+      eligibleSources: [], confirmedSources: [], requiredSourceCount: 2, volumeBasis: "peak_fallback" });
+    impactEvidence.shadowAssessment.status = "blocked";
+    impactEvidence.shadowAssessment.candidateGrade = null;
+    impactEvidence.shadowAssessment.candidateAMinRobustZ = null;
+    impactEvidence.shadowAssessment.reasonCodes = ["baseline_window_mismatch"];
+    impactEvidence.nextTierMissing = null;
+    const tape = await renderImpactAssessment({ impactGrade: "UNRATED", impactLevel: "UNRATED",
+      impactGradeState: "evidence_insufficient", assessmentStatus: "evidence_missing", impactEvidence });
+    expect(tape).toHaveTextContent("事件未评级");
+    expect(tape).toHaveTextContent("成交异常 94/100");
+    expect(tape).toHaveTextContent("市场影响 41/100");
+    await userEvent.click(within(tape).getByRole("button", { name: /查看主力合约信号详情/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("0 BTC");
+    expect(dialog).toHaveTextContent("峰值回退");
+    expect(dialog).toHaveTextContent("无确认来源 / 2 个");
+    expect(dialog).toHaveTextContent("候选未生成");
+    expect(dialog).toHaveTextContent("baseline_window_mismatch");
+    expect(dialog).not.toHaveTextContent("候选 A ·");
+  });
+
+  it("shows recorded symbol materiality and truthful limiting reasons", async () => {
+    const tape = await renderImpactAssessment({
+      impactGrade: "C", impactLevel: "C", impactGradeState: "confirmed", assessmentStatus: "graded",
+      impactReasonCodes: ["c_below_percentile_floor"],
+      impactEvidence: { materialityPolicy: {
+        policyVersion: "symbol_materiality_v1", symbol: "ETH", totalNotionalUsd: 443_348_112,
+        bMinEventNotionalUsd: 40_000_000, aMinEventNotionalUsd: 120_000_000,
+        sMinLiveLiquidationNotionalUsd: 250_000_000, sMinUniqueTurnoverNotionalUsd: 800_000_000,
+        nativeBtcFallback: false,
+      } },
+    });
+    expect(tape).toHaveTextContent("ETH 独立资金门槛");
+    expect(tape).toHaveTextContent("历史分位未达 B 级");
+    expect(tape).not.toHaveTextContent("资金量未达 B 级");
+    await userEvent.click(within(tape).getByRole("button", { name: /查看主力合约信号详情/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("B 级资金门槛");
+    expect(dialog).toHaveTextContent("$40M");
+    expect(dialog).toHaveTextContent("$120M");
+    expect(dialog).toHaveTextContent("$250M");
+    expect(dialog).toHaveTextContent("$800M");
+    expect(dialog).toHaveTextContent("443M");
+    expect(dialog).toHaveTextContent("仅美元金额");
+  });
+
+  it("labels old assessments without inventing current symbol thresholds", async () => {
+    const tape = await renderImpactAssessment({
+      impactGrade: "C", impactLevel: "C", impactGradeState: "confirmed", assessmentStatus: "graded",
+      impactEvidence: {}, impactReasonCodes: [],
+    });
+    expect(tape).toHaveTextContent("历史规则 · 未记录资金门槛");
+    expect(tape).not.toHaveTextContent("独立资金门槛");
+  });
+
+  it("keeps a historical native funding branch unknown when only USD thresholds were saved", async () => {
+    const tape = await renderImpactAssessment({ impactGrade: "B", impactLevel: "B",
+      impactGradeState: "confirmed", assessmentStatus: "graded", impactEvidence: { materialityPolicy: {
+        policyVersion: "symbol_materiality_v1", symbol: "BTC", aMinEventNotionalUsd: 150_000_000,
+      } } });
+    await userEvent.click(within(tape).getByRole("button", { name: /查看主力合约信号详情/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("资金替代口径未记录");
+    expect(dialog).toHaveTextContent("$150M · 原币分支未记录");
+    expect(dialog).not.toHaveTextContent("2,500 BTC 或");
+    expect(dialog).not.toHaveTextContent("仅美元金额");
+  });
+
+  it("keeps a tail-limited provisional grade visible and labels the tail sample policy", async () => {
+    const tape = await renderImpactAssessment({
+      impactGrade: "A",
+      impactLevel: "A",
+      impactGradeState: "provisional",
+      assessmentStatus: "assessment_pending",
+      impactReasonCodes: ["tail_sample_support_insufficient"],
+      impactEvidence: {
+        baselineSampleCount: 1_305,
+        baselineContext: { windowSec: 900, requiredSamples: 672 },
+        tailRequiredSamples: 10_000,
+      },
+    });
+
+    expect(tape).toHaveTextContent("事件重要性 A");
+    expect(tape).toHaveTextContent("初评 · 尾部样本 1,305/10,000");
+    expect(tape).not.toHaveTextContent("事件未评级");
+    expect(tape).not.toHaveTextContent("统计置信度");
+  });
+
+  it("distinguishes a provisional grade awaiting S hard evidence from tail support", async () => {
+    const tape = await renderImpactAssessment({
+      impactGrade: "A",
+      impactLevel: "A",
+      impactGradeState: "provisional",
+      assessmentStatus: "assessment_pending",
+      impactReasonCodes: ["provisional_pending_s_hard_evidence"],
+      impactEvidence: {
+        baselineSampleCount: 10_000,
+        baselineContext: { windowSec: 15, requiredSamples: 10_000 },
+        tailRequiredSamples: 10_000,
+      },
+    });
+
+    expect(tape).toHaveTextContent("事件重要性 A");
+    expect(tape).toHaveTextContent("初评 · 等待 S 级硬证据");
+    expect(tape).not.toHaveTextContent("尾部样本");
+  });
+
+  it("shows the actual warming sample count while keeping the event unrated", async () => {
+    const tape = await renderImpactAssessment({
+      impactGrade: "C",
+      impactLevel: "C",
+      impactGradeState: "evidence_insufficient",
+      assessmentStatus: "baseline_insufficient",
+      impactReasonCodes: ["baseline_warming_up"],
+      impactEvidence: {
+        baselineSampleCount: 1_305,
+        baselineContext: { windowSec: 15, requiredSamples: 10_000 },
+      },
+    });
+
+    expect(tape).toHaveTextContent("事件未评级");
+    expect(tape).toHaveTextContent("样本积累中");
+    expect(tape).toHaveTextContent("基线 1,305/10,000 · 15 秒");
+    expect(tape).not.toHaveTextContent("事件重要性 C");
+  });
+
+  it("keeps an event with missing hard evidence unrated", async () => {
+    const tape = await renderImpactAssessment({
+      impactGrade: "C",
+      impactLevel: "C",
+      impactGradeState: "evidence_insufficient",
+      assessmentStatus: "evidence_missing",
+      impactReasonCodes: ["evidence_missing"],
+      impactEvidence: {
+        baselineSampleCount: 10_000,
+        baselineContext: { windowSec: 15, requiredSamples: 10_000 },
+      },
+    });
+
+    expect(tape).toHaveTextContent("事件未评级");
+    expect(tape).toHaveTextContent("数据不足");
+    expect(tape).not.toHaveTextContent("事件重要性 C");
+  });
+
+  it('keeps static market context, event records and a full-width research workspace', async () => {
     render(<ContractWhaleMonitor />);
-    expect(await screen.findByRole('region', { name: '事件时间轴' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'BTC 市场背景' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '合约事件工作区' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: '深度研究' })).toBeInTheDocument();
   });
-  it("labels the new chart as event-only prices and does not mislabel loaded notional as 24h turnover", async () => {
+  it("removes animated flow views and preserves loaded-notional semantics", async () => {
     render(<ContractWhaleMonitor lockedSymbol="BTC" />);
-    expect(await screen.findByRole("heading", { name: "BTC 事件价格轨迹" })).toBeInTheDocument();
-    expect(screen.getByText("事件触发价 · 非连续行情")).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "BTC 市场背景" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /合约数据流/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "成交压力展示模式" })).not.toBeInTheDocument();
+    expect(screen.queryByText("价格 × 资金流")).not.toBeInTheDocument();
     expect(screen.getByText("已加载事件名义价值")).toBeInTheDocument();
     expect(screen.queryByText("事件名义价值 (24H)")).not.toBeInTheDocument();
   });
@@ -1275,6 +1610,7 @@ describe("ContractWhaleMonitor", () => {
         impactReasonCodes: status === "graded" ? [] : ["evidence_missing"],
         multiHorizonImpact: {
           forecastVersion: "cwm_impact_v4_2_hybrid_calibration_v2",
+          outcomeAvailabilityPolicy: "evaluated_by_event_v1", referenceAvailabilityPolicy: "received_by_event_v1",
           impactGrade: forecastGrade, signalSeverity: forecastGrade,
           maturityState: "insufficient_data", maturityLevel: "M0", horizons: [],
         },
@@ -1394,6 +1730,18 @@ describe("ContractWhaleMonitor", () => {
 
     expect(screen.getByTestId("raw-contract-whale-signals")).toHaveTextContent("69,917");
     expect(screen.queryByText("暂无可用的历史事件缓存。")).not.toBeInTheDocument();
+  });
+
+  it.each(["stale", "degraded"])("does not renew the session cache with a %s event feed", async (dataState) => {
+    const fresh = await fetchContractEvents.getMockImplementation()();
+    const key = "contract-whale:event-feed:v2:btc:all:all:all:all:all:all:all";
+    const prior = { version: 2, savedAt: Date.now() - 30_000, items: fresh.items };
+    window.sessionStorage.setItem(key, JSON.stringify(prior));
+    fetchContractEvents.mockResolvedValueOnce({ ...fresh, dataState, degraded: true, lastKnownDataAvailable: true });
+    render(<ContractWhaleMonitor />);
+    await waitFor(() => expect(fetchContractEvents).toHaveBeenCalled());
+    await act(async () => {});
+    expect(JSON.parse(window.sessionStorage.getItem(key))).toEqual(prior);
   });
 
   it("prioritizes a compact ETH event page before secondary event views", async () => {
@@ -1774,7 +2122,7 @@ describe("ContractWhaleMonitor", () => {
 
     render(<ContractWhaleMonitor />);
 
-    expect(await screen.findByText("主动卖压")).toBeInTheDocument();
+    expect(await within(screen.getByTestId("contract-event-tape")).findByText("主动卖压")).toBeInTheDocument();
     expect(screen.getByText("主动流：主动卖占优 · 价格：价格响应不明确 · OI：OI 不确认")).toBeInTheDocument();
     expect(screen.getAllByTitle(/主力拉盘\/砸盘仅在主动流方向、价格跟随、多窗口确认同时满足时显示/).length).toBeGreaterThan(0);
   });
@@ -2340,7 +2688,7 @@ describe("ContractWhaleMonitor", () => {
     expect(screen.getAllByText("主力拉盘").length).toBeGreaterThan(0);
     expect(screen.getByText(/多窗口主买一致/)).toBeInTheDocument();
     expect(screen.getByText("Absorption continuation")).toBeInTheDocument();
-    expect(screen.getByText("HIGH CONF")).toBeInTheDocument();
+    expect(screen.getByText("HIGH 规则强度")).toBeInTheDocument();
     expect(screen.getAllByText("当前风险").length).toBeGreaterThan(0);
     expect(screen.getByText("Whale Entity List")).toBeInTheDocument();
     expect(screen.getByText("Trajectory Timeline")).toBeInTheDocument();
@@ -2348,8 +2696,7 @@ describe("ContractWhaleMonitor", () => {
     expect(screen.getByText("Hazard Curve (lambda proxy)")).toBeInTheDocument();
     expect(screen.getByText("合约市场事件")).toBeInTheDocument();
     expect(screen.getByText(/当前列表为历史事件流，不是 latest 快照/)).toBeInTheDocument();
-    expect(screen.getAllByText("窗口总流量 BTC").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("峰值窗口流量 BTC").length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("columnheader", { name: "展示量 BTC" }).length).toBeGreaterThan(1);
     expect(screen.getAllByText(/总流量 = 主动买量 \+ 主动卖量/).length).toBeGreaterThan(0);
     expect(screen.getAllByText("事件重要性").length).toBeGreaterThan(0);
     expect(screen.getByText("ACTIVE EVENTS (updated)")).toBeInTheDocument();
@@ -2376,13 +2723,14 @@ describe("ContractWhaleMonitor", () => {
     expect(screen.getAllByText("9.4x").length).toBeGreaterThan(0);
     expect(screen.getAllByText("P99.9").length).toBeGreaterThan(0);
     expect(screen.getByTestId("raw-contract-whale-signals")).toHaveTextContent("事件未评级");
-    expect(screen.getByTestId("raw-contract-whale-signals")).toHaveTextContent("RATING UNAVAILABLE");
-    expect(screen.getByTestId("raw-contract-whale-signals")).toHaveTextContent("baseline insufficient");
+    expect(screen.getByTestId("raw-contract-whale-signals")).toHaveTextContent("数据不足");
+    expect(screen.getByTestId("raw-contract-whale-signals")).not.toHaveTextContent("RATING UNAVAILABLE");
+    expect(screen.getByTestId("raw-contract-whale-signals")).not.toHaveTextContent("baseline insufficient");
     expect(screen.getAllByText("+0.31%").length).toBeGreaterThan(0);
     expect(screen.getAllByText("疑似强平 420 BTC / 8.7%").length).toBeGreaterThan(0);
     expect(screen.getAllByText("+900 BTC / +1.20% OI上升").length).toBeGreaterThan(0);
     expect(screen.getAllByText("+0.02% 偏多").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("待推").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("发送状态未确认").length).toBeGreaterThan(0);
     expect(screen.getByText("主力结构事件历史")).toBeInTheDocument();
     expect(screen.getByText("让你知道这里发生过什么主力行为")).toBeInTheDocument();
     expect(screen.getByText("结构判断")).toBeInTheDocument();
@@ -2564,8 +2912,7 @@ describe("ContractWhaleMonitor", () => {
     expect(await screen.findByText("16,869 ETH")).toBeInTheDocument();
     expect(screen.getByText("净买入 614 ETH")).toBeInTheDocument();
     expect(screen.getByText("总量 761 ETH · dominance 80.7%")).toBeInTheDocument();
-    expect(screen.getAllByText("窗口总流量 ETH").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("峰值窗口流量 ETH").length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("columnheader", { name: "展示量 ETH" }).length).toBeGreaterThan(1);
     expect(screen.queryByText("净买入 614 BTC")).not.toBeInTheDocument();
   });
 
@@ -2756,7 +3103,7 @@ describe("ContractWhaleMonitor", () => {
     expect(await screen.findByText("Structure Setups")).toBeInTheDocument();
     expect(screen.getByText("结构机会")).toBeInTheDocument();
     expect(screen.getByText("Bullish bias")).toBeInTheDocument();
-    expect(screen.getByText("HIGH CONF")).toBeInTheDocument();
+    expect(screen.getByText("HIGH 规则强度")).toBeInTheDocument();
     expect(screen.getByText(/跌破主力吸收参考位/)).toBeInTheDocument();
     expect(screen.queryByText("立即做多")).not.toBeInTheDocument();
     expect(screen.queryByText("立即做空")).not.toBeInTheDocument();
@@ -2766,6 +3113,69 @@ describe("ContractWhaleMonitor", () => {
     expect(screen.getAllByText("HIGH RISK").length).toBeGreaterThan(0);
     expect(screen.getByText("当前存在较强假突破风险，交易参考需要让位于风险抑制。")).toBeInTheDocument();
     expect(screen.getAllByText("69,900 - 70,040").length).toBeGreaterThan(0);
+  });
+
+  it("shows observed gate net diagnostics and handles older rows without them", async () => {
+    fetchContractWhaleV42Gate.mockResolvedValueOnce({
+      scope: "global",
+      armed: true, forceClosed: false,
+      cohorts: [
+        { cohortKey: "BTC:15m:bearish", state: "OPEN", rawSampleCount: 200, accuracy: 0.65,
+          netMeanBps: 4.25, netMedianBps: 3.5, transactionCostBps: 15 },
+        { cohortKey: "ETH:15m:bearish", state: "SHADOW_COLLECTING", rawSampleCount: 2, accuracy: 0.5 },
+      ],
+    });
+    render(<ContractWhaleMonitor />);
+    const panel = await screen.findByTestId("v42-gate-status");
+    expect(panel).toHaveTextContent("全局汇总");
+    expect(panel).toHaveTextContent("OPEN 表示该 cohort 的样本与观察净收益条件达标");
+    expect(panel).toHaveTextContent("实际告警仍受全局每日共享预算和独立发送门控限制");
+    expect(panel).toHaveTextContent("观察净均值 4.3 bps");
+    expect(panel).toHaveTextContent("观察净中位 3.5 bps");
+    expect(panel).toHaveTextContent("假设成本 15.0 bps");
+    expect(panel).toHaveTextContent("ETH:15m:bearish · SHADOW_COLLECTING · N=2 · 方向命中率 50% · 观察净均值 —");
+  });
+
+  it("labels trading confidence as rule strength and percent bands as estimates needing confirmation", async () => {
+    const { container } = render(<ContractWhaleMonitor />);
+    await screen.findByText("Structure Setups");
+    const setups = within(container.querySelector("#contract-whale-setups"));
+    expect(setups.getByText("规则强度")).toBeInTheDocument();
+    expect(setups.getByText("84/100")).toBeInTheDocument();
+    expect(setups.queryByText("84%")).not.toBeInTheDocument();
+    expect(setups.queryByText("Confidence")).not.toBeInTheDocument();
+    expect(setups.getByText(/估算参考风险带.*69,810 - 69,950.*需确认/)).toBeInTheDocument();
+    expect(container.querySelector("#contract-whale-setups").textContent.match(/估算参考风险带/g)).toHaveLength(1);
+    expect(setups.getByText(/估算风险边界.*需确认/)).toBeInTheDocument();
+    expect(setups.getByText(/规则证据强度，不代表胜率或概率/)).toBeInTheDocument();
+    const opportunity = container.querySelector(".contract-opportunity-card");
+    expect(opportunity.textContent).toContain("规则强度 84/100");
+    expect(opportunity.textContent).not.toContain("84%");
+  });
+
+  it("shows unavailable intelligence prices without a zero-dollar desk band", async () => {
+    const baseline = await fetchContractWhaleIntelligenceTerminal.getMockImplementation()();
+    fetchContractWhaleIntelligenceTerminal.mockResolvedValueOnce({
+      ...baseline,
+      tradeIdeas: baseline.tradeIdeas.map((idea) => ({
+        ...idea,
+        pressureZone: { lowPrice: 0, highPrice: 0, label: "" },
+        riskBoundary: { priceLevel: 0, reason: "" },
+      })),
+      liquidityBehaviors: baseline.liquidityBehaviors.map((item) => ({
+        ...item, lowPrice: 0, highPrice: 0, rangeLabel: "参考价不可用",
+      })),
+      opportunityMap: baseline.opportunityMap.map((item) => ({
+        ...item, lowPrice: 0, highPrice: 0, rangeLabel: "参考价不可用",
+      })),
+    });
+    const { container } = render(<ContractWhaleMonitor />);
+    await screen.findByText("Structure Setups");
+    const setups = within(container.querySelector("#contract-whale-setups"));
+    expect(setups.getByText("Absorption continuation")).toBeInTheDocument();
+    expect(setups.queryByText(/估算参考风险带/)).not.toBeInTheDocument();
+    expect(container.querySelector("#contract-whale-setups")).not.toHaveTextContent("0 - 0");
+    expect(within(container.querySelector("#contract-whale-liquidity")).getAllByText("参考价不可用").length).toBeGreaterThan(0);
   });
 
   it("renders contract market event rows from the FinalEventStore projection", async () => {
@@ -2881,7 +3291,7 @@ describe("ContractWhaleMonitor", () => {
     expect(screen.getByTestId("raw-contract-whale-signals-closed")).toHaveTextContent("Q 81");
     expect(screen.getByTestId("raw-contract-whale-signals-closed")).toHaveTextContent("L3 / A");
     expect(screen.getByTestId("raw-contract-whale-signals-closed")).toHaveTextContent("HIGH IMPACT EVENT");
-    expect(screen.getByTestId("raw-contract-whale-signals-closed")).toHaveTextContent("2.14x · z 2.14 · P93");
+    expect(screen.getByTestId("raw-contract-whale-signals-closed")).toHaveTextContent("诊断分 2.14（历史诊断值） · z 2.14 · P93");
   });
 
   it("shows a sync lag warning when latest is newer than the historical event stream", async () => {
@@ -3290,6 +3700,27 @@ describe("ContractWhaleMonitor", () => {
     expect(screen.getByText("Coinbase 当前仅启用现货，未启用合约；本页只统计 perp 合约成交，因此不会返回 Coinbase 合约信号。")).toBeInTheDocument();
   });
 
+  it("does not turn malformed notification values into a receipt", async () => {
+    const { normalizeContractWhaleSignal } = await vi.importActual("../api/contractWhale.js");
+    for (const value of ["false", "true", 1, null, undefined]) {
+      const signal = normalizeContractWhaleSignal({ symbol: "BTC", discordSent: value, discordEligible: value, discordWouldSend: value, discordSentAt: true });
+      expect(signal).toMatchObject({ discordSent: false, discordEligible: false, discordWouldSend: false, discordSentAt: null });
+    }
+    const valid = normalizeContractWhaleSignal({ symbol: "BTC", discordSent: true, discordEligible: true, discordWouldSend: true, discordSentAt: 1800000000000 });
+    expect(valid).toMatchObject({ discordSent: true, discordEligible: true, discordWouldSend: true, discordSentAt: 1800000000000 });
+  });
+
+  it("does not claim an older related notification delivered the current grade", async () => {
+    const ts = 1800000000000;
+    const item = { ...volumeRatedSignal(), ts, discordSent: true, discordSentAt: ts - 82000 };
+    const latest = await fetchContractWhaleLatest.getMockImplementation()();
+    render(<ContractWhaleDetailModal signal={item} relatedSignals={[]} summary={latest.summary} onClose={() => {}} />);
+    const dialog = await screen.findByRole("dialog", { name: "主力合约信号详情" });
+    expect(dialog).toHaveTextContent("关联通知有发送记录");
+    expect(dialog).toHaveTextContent("关联通知记录早于此事件时间；时间未校准，无法确认包含当前评级。");
+    expect(within(dialog).queryByText("已推送")).not.toBeInTheDocument();
+  });
+
   it("opens a read-only detail modal from the signal row", async () => {
     const user = userEvent.setup();
     render(<ContractWhaleMonitor />);
@@ -3315,7 +3746,7 @@ describe("ContractWhaleMonitor", () => {
     expect(screen.getByText("现货与合约同向")).toBeInTheDocument();
     expect(screen.getByText("现货主动买入跟随合约方向")).toBeInTheDocument();
     expect(screen.getByText("流量口径")).toBeInTheDocument();
-    expect(screen.getAllByText("窗口总流量 BTC").length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("columnheader", { name: "展示量 BTC" }).length).toBeGreaterThan(0);
     expect(screen.getAllByText("主动买 BTC").length).toBeGreaterThan(0);
     expect(screen.getAllByText("主动卖 BTC").length).toBeGreaterThan(0);
     expect(screen.getAllByText("净方向 BTC").length).toBeGreaterThan(0);
@@ -3553,13 +3984,17 @@ describe("ContractWhaleMonitor", () => {
     vi.useFakeTimers();
 
     render(<ContractWhaleMonitor />);
-    await vi.advanceTimersByTimeAsync(0);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
 
-    expect(within(screen.getByTestId("raw-contract-whale-signals")).getByText("待推")).toBeInTheDocument();
+    expect(within(screen.getByTestId("raw-contract-whale-signals")).getByText("发送状态未确认")).toBeInTheDocument();
 
-    await vi.advanceTimersByTimeAsync(15_000);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
 
-    expect(within(screen.getByTestId("raw-contract-whale-signals")).getByText("已推")).toBeInTheDocument();
+    expect(within(screen.getByTestId("raw-contract-whale-signals")).getByText("关联通知有发送记录")).toBeInTheDocument();
   });
 
   it("keeps latest requests scoped to locked ETH", async () => {

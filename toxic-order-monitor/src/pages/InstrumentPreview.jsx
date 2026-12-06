@@ -1,34 +1,39 @@
 import { Link } from "react-router-dom";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Sidebar from "../components/Sidebar.jsx";
-import PriceChart from "../components/PriceChart.jsx";
-import MarketObservatory from "../components/observatory/MarketObservatory.jsx";
-import { previewCandles, previewEvents } from "../components/observatory/previewData.js";
-import { clockLabel } from "../components/observatory/model.js";
+import ContractFlowView from "../components/data-stream/ContractFlowView.jsx";
+import { pressureSamples, pressureEvents } from "../components/pressure-field/demoData.js";
 
 export default function InstrumentPreview() {
   const [empty, setEmpty] = useState(false);
-  const candles = empty ? [] : previewCandles;
-  const events = empty ? [] : previewEvents;
-  return <div className="control-room-shell">
-    <div className="instrument-preview-banner"><strong>设计预览 · 固定演示数据 · 非实时行情</strong><Link to="/dashboard">返回真实监控 →</Link></div>
-    <Sidebar runtimeBoundary={null} />
-    <main className="workspace-content" id="workspace-main">
-      <header className="instrument-preview-heading"><div><h1>市场的变化，正在显形。</h1><p>MAIN FORCE OBSERVATORY / RESEARCH DESK 02</p></div><button type="button" className="monitor-flow-button" onClick={() => setEmpty(value => !value)}>{empty ? "恢复演示数据" : "查看无数据状态"}</button></header>
-      <div className="instrument-preview-metrics">
-        <div><p>REFERENCE PRICE / BTC</p><strong>{empty ? "—" : "$64,832.17"}</strong><small>固定样本结束价格</small></div>
-        <div><p>LAST DELTA / BTC</p><strong className="ink-buy">{empty ? "—" : "+1,022"}</strong><small>最后一根 K 线 · 主动成交净差</small></div>
-        <div><p>OBSERVATION WINDOW</p><strong>{empty ? "—" : "32 HOURS"}</strong><small>每层 1H · 仅用于界面演示</small></div>
-        <div><p>SESSION MODE</p><strong>DESIGN LAB</strong><small>离线演示 · 无通知发送</small></div>
-      </div>
-      <div className="instrument-preview-top">
-        <PriceChart points={candles.map(candle => ({ time: candle.time, price: candle.close }))} symbol="BTC" title="BTC 价格走势" description="参考样本 / 非实时行情" />
-        <section className="instrument-panel"><header className="instrument-header"><div><i aria-hidden="true"/><h2>观测日志</h2><span>ACTIVITY LOG</span></div><span>{events.length} RECORDS</span></header>
-          <ol className="instrument-activity">{events.length ? events.slice(-7).reverse().map(event => <li key={event.id}><time>{clockLabel(event.ts)}</time><strong className={`ink-${event.direction}`}>{event.direction.toUpperCase()}</strong><span>{event.mainExchange.toUpperCase()} · BTC · {event.impactLevel} 级样本</span></li>) : <li>暂无事件记录</li>}</ol>
-        </section>
-      </div>
-      <MarketObservatory samples={candles} observations={events} demo />
-      <footer className="terminal-page-footer"><span>MAIN FORCE / OBSERVATORY</span><span>01 — 04 / 成交地形 · 来源弦图 · 证据结构 · 方向关系</span></footer>
+  const [playing, setPlaying] = useState(false);
+  const [cursor, setCursor] = useState(0);
+  const [epoch, setEpoch] = useState(0);
+  const ended = cursor >= pressureSamples.length - 1;
+  useEffect(() => {
+    if (!playing || empty || ended) return undefined;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") setCursor(previous => Math.min(pressureSamples.length - 1, previous + 1));
+    }, 1_500);
+    return () => window.clearInterval(timer);
+  }, [playing, empty, ended]);
+  const sample = pressureSamples[cursor];
+  const lineage = { available: true, fresh: true, source: 'observed_tof_formula_v1', provenance: 'calculated_from_observed', observedAtMs: sample.updatedAtMs };
+  const demoContext = empty ? {} : {
+    inbox: { items: [{ symbol: 'BTC-PERP', tofMetrics: { tofScore: 48.5, vpinProxy: 37.2, bidDepthWithdrawal: 42.7, askDepthWithdrawal: 23.5,
+      metricsDirection: 'mixed', lineage, metricLineage: { vpin: lineage, depth: lineage } } }] },
+    funding: { enabled: true, symbol: 'BTCUSDT', unit: 'ratio_per_8h', status: 'healthy', sourceAsOfMs: sample.updatedAtMs,
+      latest: { close: -.000012, observedAtMs: sample.updatedAtMs, sourceCount: 3, venues: [8.1e9, 3.4e9, 4.2e9].map(oiNotionalUsd => ({ status: 'healthy', oiNotionalUsd, oiTimeMs: sample.updatedAtMs })) } },
+  };
+  const seek = next => { setCursor(next); setEpoch(value => value + 1); setPlaying(false); };
+  return <div className="control-room-shell data-stream-demo-shell">
+    <div className="flow-preview-banner"><span><b>交互预览</b> 固定合成样本 · 非实时行情</span><Link to="/contract-whale/btc">返回合约监控 ↗</Link></div>
+    <Sidebar runtimeBoundary={null}/>
+    <main className="workspace-content data-stream-preview" id="workspace-main">
+      <header className="flow-page-heading"><div><p>合约监控 <span>/ BTC 永续</span></p><h1>合约资金观察<span>买卖力量，直接可见</span></h1></div><span className="flow-workspace-label">成交压力 / 事件证据</span></header>
+      <div className="flow-preview-playback"><div><b>数据回放</b><span>快照 {cursor + 1} / {pressureSamples.length} · 仅用于验证形态变化</span></div><div><label>回放进度<input type="range" aria-label="演示回放进度" min="0" max={pressureSamples.length - 1} value={cursor} onChange={event => seek(Number(event.target.value))}/></label><button type="button" disabled={empty} onClick={() => { if (ended) { seek(0); setPlaying(true); } else setPlaying(value => !value); }}>{playing && !ended ? "暂停回放" : "播放数据变化"}</button><button type="button" onClick={() => { setEmpty(value => !value); setPlaying(false); setEpoch(value => value + 1); }}>{empty ? "恢复数据" : "查看空状态"}</button></div></div>
+      <ContractFlowView key={epoch} trend={empty ? null : sample} events={empty ? [] : pressureEvents.filter(event => event.ts <= sample.updatedAtMs)} symbol="BTC" now={sample.updatedAtMs} demo context={demoContext}/>
+      <footer className="flow-workspace-footer"><span>资金行为观察 · 只读</span><span>数据改变形态 · 历史事件独立计量</span></footer>
     </main>
   </div>;
 }

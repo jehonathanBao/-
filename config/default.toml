@@ -184,10 +184,12 @@ ct_val_missing_penalty = 20
 enabled = true
 # Sole canonical event importance grade; forecasts are optional diagnostics.
 shadow_mode = false
-grade_version = "cwm_impact_v3_4"
+grade_version = "cwm_impact_v3_5"
 baseline_lookback_days = 90
 # Baseline samples come from aligned raw market windows. The effective range is
 # capped by flow_1s_days at runtime so this remains storage-bounded.
+# Short-window cap. Long windows use at most seven days of aligned samples:
+# 300s=2016, 900s=672, 3600s=168. Extreme grades also require tail support.
 baseline_min_samples = 10000
 episode_gap_seconds = 120
 # Distinct eligible perp venues, capped by the configured eligible venue count.
@@ -260,6 +262,15 @@ min_abs_price_move_pct = 0.15
 min_event_volume_btc = 800.0
 min_event_notional_usd = 50000000.0
 
+# Independent ETH materiality floors; relative rarity still uses ETH's own
+# symbol/window/source baseline. These are fixed initial values, not online
+# multiples of BTC. Liquidation tails are insufficient to lower that floor.
+[contract_whale_monitor.impact_grade_v3.symbol_materiality.ETH]
+b_min_event_notional_usd = 40000000.0
+a_min_event_notional_usd = 120000000.0
+s_min_live_liquidation_notional_usd = 250000000.0
+s_min_unique_turnover_notional_usd = 800000000.0
+
 [contract_whale_monitor.retention]
 flow_1s_days = 14
 oi_raw_days = 14
@@ -326,6 +337,9 @@ max_staleness_seconds = 30
 interval_ms = 2000
 skip_missed_ticks = true
 prevent_overlap = true
+
+[contract_whale_monitor.discord]
+event_tape_push_enabled = true
 
 [contract_whale_monitor.discord_outbox]
 enabled = true
@@ -934,3 +948,8 @@ liq_hunt_sensitivity_factor = 1.05
 sweep_min_notional_factor = 1.05
 global_alert_factor = 1.02
 min_confidence = 0.0
+
+# Admission only; does not alter canonical C/B/A/S grading.
+[contract_whale_monitor.event_tape_visibility]
+eth_min_unique_turnover_usd = 40000000.0
+eth_min_robust_percentile = 95.0

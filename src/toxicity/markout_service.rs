@@ -8,7 +8,7 @@ use crate::{
         event_bus::{MarketDataBus, MarketDataEvent},
         flow_window_service::FlowWindowService,
     },
-    normalizers::trade::now_ms,
+    normalizers::trade::{is_ingress_timestamp_acceptable, now_ms},
     toxicity::markout_engine::{
         MarkoutEngine, DEFAULT_MARKOUT_EXPIRE_GRACE_MS, DEFAULT_MARKOUT_MAX_AGE_MS,
     },
@@ -61,7 +61,9 @@ impl MarkoutService {
                     event = rx.recv() => {
                         match event {
                             Ok(MarketDataEvent::Trade(trade)) => {
-                                if trade.symbol.trim().eq_ignore_ascii_case(&symbol) {
+                                if trade.symbol.trim().eq_ignore_ascii_case(&symbol)
+                                    && is_ingress_timestamp_acceptable(trade.ts, now_ms())
+                                {
                                     engine.write().on_trade(&trade);
                                 }
                             }

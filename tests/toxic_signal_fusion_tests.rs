@@ -629,3 +629,623 @@ fn structural_signal(
         read_only: true,
     }
 }
+
+fn quality_flow() -> btc_toxic_flow_monitor_rs::types::flow::FlowState {
+    serde_json::from_value(serde_json::json!({
+        "symbol":"BTC-PERP", "updatedAt":10_000,
+        "windows":{"3600000":{
+            "symbol":"BTC-PERP","windowMs":3_600_000,"nowTs":10_000,
+            "aggressiveBuyBtc":18.0,"aggressiveSellBtc":4.0,
+            "aggressiveBuyUsd":1_800_000.0,"aggressiveSellUsd":400_000.0,
+            "netAggressiveBtc":14.0,"absAggressiveBtc":22.0,
+            "tradeCount":24,"buyTradeCount":20,"sellTradeCount":4,
+            "avgTradeSizeBtc":0.9,"maxTradeSizeBtc":2.0,
+            "venueBreakdown":{"binance":{
+                "aggressiveBuyBtc":18.0,"aggressiveSellBtc":4.0,
+                "aggressiveBuyUsd":1_800_000.0,"aggressiveSellUsd":400_000.0,
+                "netAggressiveBtc":14.0,"absAggressiveBtc":22.0,
+                "tradeCount":24,"buyTradeCount":20,"sellTradeCount":4,"lastTradeTs":10_000
+            }},
+            "midStart":100_000.0,"midEnd":100_060.0,"priceMoveBps":6.0,
+            "spreadBpsMedian":1.0,"imbalance10bpsMedian":0.1,
+            "dataQuality":{"hasTrades":true,"hasBooks":true,"activeVenues":["binance"],"staleVenues":[]}
+        }}
+    })).unwrap()
+}
+
+fn with_quality_case(
+    check: impl FnOnce(
+        &mut btc_toxic_flow_monitor_rs::types::toxic_signal::ToxicSignalRecentResponse,
+        &mut btc_toxic_flow_monitor_rs::types::flow::FlowState,
+        &mut ActiveTradeToxicityRecentResponse,
+        &mut LiquidationToxicityRecentResponse,
+        &mut OrderbookWallLifecycleReport,
+        &mut OrderbookWallInterpretationReport,
+        &mut StructuralToxicityRecentResponse,
+    ),
+) {
+    let mut active = active_trade_recent(vec![one_hour_buy_signal()]);
+    let mut liq = liquidation_recent(vec![upside_liquidation_signal()]);
+    let mut life = wall_lifecycle_report(vec![ask_wall_event()]);
+    let mut walls = wall_interpretation_report(vec![ask_absorption_signal()]);
+    let mut structural = structural_recent(vec![failed_breakout_signal()]);
+    // Exact IDs of the runtime inputs, including structural descendants.
+    structural.signals[0].linked_active_trade_signal_ids =
+        vec![active.signals[0].signal_id.clone()];
+    structural.signals[0].linked_liquidation_signal_ids = vec![liq.signals[0].signal_id.clone()];
+    structural.signals[0].linked_wall_signal_ids = vec![life.recent_events[0].event_id.clone()];
+    structural.signals[0].linked_wall_interpretation_signal_ids =
+        vec![walls.signals[0].signal_id.clone()];
+    walls.signals[0].wall_id = life.recent_events[0].wall_id.clone();
+    let mut report =
+        analyze_toxic_signal_fusion("BTC-PERP", &active, &liq, &life, &walls, &structural);
+    check(
+        &mut report,
+        &mut quality_flow(),
+        &mut active,
+        &mut liq,
+        &mut life,
+        &mut walls,
+        &mut structural,
+    );
+}
+
+#[test]
+fn live_fusion_quality_restores_complete_observed_candidate() {
+    with_quality_case(
+        |report, flow, active, liquidation, lifecycle, walls, structural| {
+            use btc_toxic_flow_monitor_rs::toxicity::toxic_signal_quality::FusionQualityContext;
+            FusionQualityContext {
+                closed_hour: None,
+                flow,
+                active,
+                liquidation,
+                lifecycle,
+                walls,
+                structural,
+                expected_venues: &["binance".into()],
+                now_ms: 12_000,
+            }
+            .hydrate(report);
+            let signal = report
+                .signals
+                .iter()
+                .find(|s| s.signal_type == ToxicSignalType::ShortBiasToxicFlow)
+                .unwrap();
+            assert_eq!(signal.data_quality, Some(100.0));
+            assert_eq!(signal.toxicity_score, 88);
+            assert_eq!(signal.confidence, ToxicConfidence::High);
+            assert!(
+                signal.evidence.is_none(),
+                "do not invent raw order quantities"
+            );
+        },
+    );
+}
+
+#[test]
+fn live_fusion_quality_measures_configured_source_coverage() {
+    with_quality_case(
+        |report, flow, active, liquidation, lifecycle, walls, structural| {
+            use btc_toxic_flow_monitor_rs::toxicity::toxic_signal_quality::FusionQualityContext;
+            FusionQualityContext {
+                closed_hour: None,
+                flow,
+                active,
+                liquidation,
+                lifecycle,
+                walls,
+                structural,
+                expected_venues: &["binance".into(), "okx".into(), "bybit".into()],
+                now_ms: 12_000,
+            }
+            .hydrate(report);
+            let q = report.signals[0].data_quality.unwrap();
+            assert!((q - 66.67).abs() < 0.01);
+        },
+    );
+}
+
+#[test]
+fn live_fusion_quality_rejects_missing_stale_mismatched_and_nonfinite_sources() {
+    for case in 0..15 {
+        with_quality_case(
+            |report, flow, active, liquidation, lifecycle, walls, structural| {
+                use btc_toxic_flow_monitor_rs::toxicity::toxic_signal_quality::FusionQualityContext;
+                let now = if case == 0 { 200_000 } else { 12_000 };
+                match case {
+                    1 => flow.windows.get_mut("3600000").unwrap().symbol = "ETH-PERP".into(),
+                    2 => active.signals[0].ts_ms = 50_000,
+                    3 => active.signals[0].notional_usd = f64::NAN,
+                    4 => walls.signals[0].symbol = "ETH-PERP".into(),
+                    5 => lifecycle.recent_events.clear(),
+                    6 => structural.signals[0]
+                        .linked_active_trade_signal_ids
+                        .push("missing".into()),
+                    7 => {
+                        flow.windows
+                            .get_mut("3600000")
+                            .unwrap()
+                            .data_quality
+                            .has_books = false
+                    }
+                    8 => {
+                        flow.windows
+                            .get_mut("3600000")
+                            .unwrap()
+                            .data_quality
+                            .has_trades = false
+                    }
+                    9 => {
+                        flow.windows.get_mut("3600000").unwrap().aggressive_buy_btc = f64::INFINITY
+                    }
+                    10 => {
+                        flow.windows
+                            .get_mut("3600000")
+                            .unwrap()
+                            .venue_breakdown
+                            .get_mut("binance")
+                            .unwrap()
+                            .last_trade_ts = None
+                    }
+                    11 => active.read_only = false,
+                    12 => report.execution_enabled = true,
+                    13 => liquidation.signals[0]
+                        .linked_active_trade_signal_ids
+                        .push("missing".into()),
+                    14 => flow
+                        .windows
+                        .get_mut("3600000")
+                        .unwrap()
+                        .data_quality
+                        .stale_venues
+                        .push("binance".into()),
+                    _ => {}
+                }
+                FusionQualityContext {
+                    closed_hour: None,
+                    flow,
+                    active,
+                    liquidation,
+                    lifecycle,
+                    walls,
+                    structural,
+                    expected_venues: &["binance".into()],
+                    now_ms: now,
+                }
+                .hydrate(report);
+                assert!(
+                    report.signals.iter().all(|s| s.data_quality.is_none()),
+                    "case {case}"
+                );
+            },
+        );
+    }
+}
+
+#[test]
+fn live_fusion_quality_does_not_bless_old_wall_with_new_flow() {
+    with_quality_case(
+        |report, flow, active, liquidation, lifecycle, walls, structural| {
+            use btc_toxic_flow_monitor_rs::toxicity::toxic_signal_quality::FusionQualityContext;
+            flow.updated_at = 200_000;
+            let window = flow.windows.get_mut("3600000").unwrap();
+            window.now_ts = 200_000;
+            window
+                .venue_breakdown
+                .get_mut("binance")
+                .unwrap()
+                .last_trade_ts = Some(200_000);
+            active.signals[0].ts_ms = 200_000;
+            liquidation.signals[0].ts_ms = 200_000;
+            structural.signals[0].ts_ms = 200_000;
+            report.signals.iter_mut().for_each(|s| s.ts_ms = 200_000);
+            // The fusion/structural timestamps are new; referenced wall evidence is old.
+            FusionQualityContext {
+                closed_hour: None,
+                flow,
+                active,
+                liquidation,
+                lifecycle,
+                walls,
+                structural,
+                expected_venues: &["binance".into()],
+                now_ms: 200_000,
+            }
+            .hydrate(report);
+            assert!(report.signals.iter().all(|s| s.data_quality.is_none()));
+        },
+    );
+}
+
+#[test]
+fn live_fusion_quality_survives_inbox_ws_and_existing_discord_gate() {
+    use btc_toxic_flow_monitor_rs::{
+        api::toxic_signal_ws_routes::build_ws_snapshot_with_authoritative_state,
+        toxicity::{
+            toxic_governance_ledger_service::toxic_governance_ledger_summary,
+            toxic_markout_service::toxic_markout_recent,
+            toxic_quality_scorecard_service::toxic_quality_scorecard_summary,
+            toxic_replay_service::replay_recent,
+            toxic_signal_inbox::build_toxic_signal_inbox_recent,
+            toxic_signal_quality::FusionQualityContext,
+            toxic_weight_recommendation_service::toxic_weight_recommendation_summary,
+        },
+    };
+    // Gate evaluation only: no HTTP client, no external message is sent.
+    let _environment = quality_gate_environment();
+    with_quality_case(
+        |report, flow, active, liquidation, lifecycle, walls, structural| {
+            FusionQualityContext {
+                closed_hour: None,
+                flow,
+                active,
+                liquidation,
+                lifecycle,
+                walls,
+                structural,
+                expected_venues: &["binance".into()],
+                now_ms: 12_000,
+            }
+            .hydrate(report);
+            for medium in [false, true] {
+                if medium {
+                    report
+                        .signals
+                        .iter_mut()
+                        .for_each(|s| s.confidence = ToxicConfidence::Medium);
+                }
+                let inbox = build_toxic_signal_inbox_recent(
+                    "BTC-PERP",
+                    report,
+                    &replay_recent("BTC-PERP", report),
+                    &toxic_markout_recent("BTC-PERP", report, |_| None, |_| vec![]),
+                    &toxic_quality_scorecard_summary("BTC-PERP", report, |_| None, |_| vec![]),
+                    &toxic_weight_recommendation_summary("BTC-PERP", report, |_| None, |_| vec![]),
+                    &toxic_governance_ledger_summary(Some("BTC-PERP")),
+                );
+                let ws = build_ws_snapshot_with_authoritative_state(&inbox, None, None, true);
+                let item = ws
+                    .signals
+                    .iter()
+                    .find(|s| s.detector == "short_bias_toxic_flow")
+                    .unwrap();
+                assert_eq!(item.data_quality, Some(100.0));
+                assert!(item.alert_eligible);
+                assert_eq!(item.discord_alert.auto_eligible, !medium);
+                assert_eq!(
+                    item.discord_alert.reason,
+                    if medium {
+                        "confidence_below_threshold"
+                    } else {
+                        "passed"
+                    }
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn live_fusion_raw_sources_are_qualified_only_when_current_and_same_symbol() {
+    use btc_toxic_flow_monitor_rs::{
+        toxicity::toxic_signal_quality::build_live_fusion_report,
+        types::{
+            liquidation::empty_liquidation_state, markout::MarkoutState,
+            orderbook_wall::OrderbookWallLifecycleState, sweep::SweepState,
+        },
+    };
+    let hour =
+        btc_toxic_flow_monitor_rs::toxicity::closed_hour_evidence::ClosedHourEvidence::parse(
+            &serde_json::json!([
+                0,
+                "100060",
+                "100060",
+                "99900",
+                "100000",
+                "3100",
+                3599999,
+                "310000000",
+                24,
+                "2700",
+                "270000000",
+                "0"
+            ]),
+            "BTC-PERP",
+            100,
+            3_602_000,
+        )
+        .unwrap();
+    let mut flow = quality_flow();
+    flow.updated_at = 3_600_000;
+    let mut current = flow.windows.remove("3600000").unwrap();
+    current.window_ms = 5000;
+    flow.windows.insert("5000".into(), current);
+    let w = flow.windows.get_mut("5000").unwrap();
+    w.now_ts = 3_600_000;
+    w.aggressive_buy_btc = 2700.0;
+    w.aggressive_sell_btc = 400.0;
+    w.net_aggressive_btc = 2300.0;
+    w.abs_aggressive_btc = 3100.0;
+    w.avg_trade_size_btc = 3100.0 / 24.0;
+    w.max_trade_size_btc = 135.0;
+    w.aggressive_buy_usd = 270_000_000.0;
+    w.aggressive_sell_usd = 40_000_000.0;
+    let venue = w.venue_breakdown.get_mut("binance").unwrap();
+    venue.aggressive_buy_btc = 2700.0;
+    venue.aggressive_sell_btc = 400.0;
+    venue.aggressive_buy_usd = 270_000_000.0;
+    venue.aggressive_sell_usd = 40_000_000.0;
+    venue.net_aggressive_btc = 2300.0;
+    venue.abs_aggressive_btc = 3100.0;
+    venue.last_trade_ts = Some(3_600_000);
+    w.mid_start = Some(100_060.0);
+    w.mid_end = Some(100_000.0);
+    w.price_move_bps = Some(-6.0);
+    let sweep: SweepState = serde_json::from_value(serde_json::json!({
+        "symbol":"BTC-PERP","updatedAt":3_600_000,"windowsMs":[5000],"results":{},
+        "quality":{"hasTrades":true,"hasBooks":true,"activeVenues":["binance"],"staleVenues":[]}
+    }))
+    .unwrap();
+    let markout: MarkoutState = serde_json::from_value(serde_json::json!({
+        "symbol":"BTC-PERP","updatedAt":3_600_000,"horizonsMs":[5000],"summaries":{},
+        "quality":{"pendingSamples":0,"resolvedSamples":0,"expiredSamples":0,"hasPriceIndex":true}
+    }))
+    .unwrap();
+    let mut event = ask_wall_event();
+    event.event_type = OrderbookWallEventType::AbsorptionCandidate;
+    event.price = 100_060.0;
+    event.observed_at_ms = 3_600_000;
+    let wall_state = OrderbookWallLifecycleState {
+        read_only: true,
+        runtime_modified: false,
+        analysis_mode: "analysis_only".into(),
+        symbol: "BTC-PERP".into(),
+        generated_at_ms: 3_600_000,
+        status: "tracking".into(),
+        tracked_walls: vec![],
+        recent_events: vec![event],
+        warnings: vec![],
+        no_trade_reasons: vec![],
+    };
+    for case in 0..7 {
+        let mut wall_state = wall_state.clone();
+        let mut sweep = sweep.clone();
+        let mut markout = markout.clone();
+        match case {
+            1 => sweep.updated_at = 1,
+            2 => markout.updated_at = 1,
+            3 => sweep.symbol = "ETH-PERP".into(),
+            4 => markout.symbol = "ETH-PERP".into(),
+            5 => wall_state.read_only = false,
+            6 => wall_state.runtime_modified = true,
+            _ => {}
+        }
+        let report = build_live_fusion_report(
+            "BTC-PERP",
+            &flow,
+            &sweep,
+            &markout,
+            &empty_liquidation_state(3_600_000),
+            &wall_state,
+            &["binance".into()],
+            3_602_000,
+            Some(&hour),
+        );
+        assert!(!report.signals.is_empty(), "non-vacuous raw case {case}");
+        if case == 0 {
+            assert!(
+                report
+                    .signals
+                    .iter()
+                    .any(|s| s.signal_type == ToxicSignalType::ShortBiasToxicFlow
+                        && s.data_quality == Some(100.0)),
+                "fresh raw inputs must reach quality: {:?}",
+                report.signals
+            );
+            assert_raw_report_passes_gate(&report);
+        } else {
+            assert!(
+                report.signals.iter().all(|s| s.data_quality.is_none()),
+                "raw case {case}"
+            );
+        }
+    }
+    // A Binance-only hour cannot claim four-venue trade coverage even if all current windows are healthy.
+    let mut multi = flow.clone();
+    let w = multi.windows.get_mut("5000").unwrap();
+    let row = w.venue_breakdown["binance"].clone();
+    for name in ["okx", "bybit", "bitfinex"] {
+        w.venue_breakdown.insert(name.into(), row.clone());
+    }
+    w.data_quality.active_venues = vec![
+        "binance".into(),
+        "okx".into(),
+        "bybit".into(),
+        "bitfinex".into(),
+    ];
+    let multi_report = build_live_fusion_report(
+        "BTC-PERP",
+        &multi,
+        &sweep,
+        &markout,
+        &empty_liquidation_state(3_600_000),
+        &wall_state,
+        &[
+            "binance".into(),
+            "okx".into(),
+            "bybit".into(),
+            "bitfinex".into(),
+        ],
+        3_602_000,
+        Some(&hour),
+    );
+    let signal = multi_report
+        .signals
+        .iter()
+        .find(|s| s.signal_type == ToxicSignalType::ShortBiasToxicFlow)
+        .unwrap();
+    assert_eq!(signal.data_quality, Some(81.25));
+    let missing = build_live_fusion_report(
+        "BTC-PERP",
+        &flow,
+        &sweep,
+        &markout,
+        &empty_liquidation_state(3_600_000),
+        &wall_state,
+        &["binance".into()],
+        3_602_000,
+        None,
+    );
+    assert!(missing
+        .signals
+        .iter()
+        .all(|s| s.signal_type != ToxicSignalType::ShortBiasToxicFlow));
+    let no_binance = build_live_fusion_report(
+        "BTC-PERP",
+        &multi,
+        &sweep,
+        &markout,
+        &empty_liquidation_state(3_600_000),
+        &wall_state,
+        &["okx".into(), "bybit".into()],
+        3_602_000,
+        Some(&hour),
+    );
+    assert!(no_binance
+        .signals
+        .iter()
+        .filter(|s| s.signal_type == ToxicSignalType::ShortBiasToxicFlow)
+        .all(|s| s.data_quality.is_none()));
+    // A recent ordinary update must not revive an expired absorption flag.
+    let hour =
+        btc_toxic_flow_monitor_rs::toxicity::closed_hour_evidence::ClosedHourEvidence::parse(
+            &serde_json::json!([
+                3600000,
+                "100060",
+                "100060",
+                "99900",
+                "100000",
+                "3100",
+                7199999,
+                "310000000",
+                24,
+                "2700",
+                "270000000",
+                "0"
+            ]),
+            "BTC-PERP",
+            100,
+            7_202_000,
+        )
+        .unwrap();
+    let mut old = wall_state.clone();
+    let mut recent = old.recent_events[0].clone();
+    recent.event_id = "fresh-update".into();
+    recent.event_type = OrderbookWallEventType::WallUpdated;
+    recent.observed_at_ms = 7_200_000;
+    old.recent_events.push(recent);
+    old.generated_at_ms = 7_200_000;
+    flow.updated_at = 7_200_000;
+    let w = flow.windows.get_mut("5000").unwrap();
+    w.now_ts = 7_200_000;
+    w.venue_breakdown.get_mut("binance").unwrap().last_trade_ts = Some(7_200_000);
+    let mut sweep = sweep;
+    sweep.updated_at = 7_200_000;
+    let mut markout = markout;
+    markout.updated_at = 7_200_000;
+    let report = build_live_fusion_report(
+        "BTC-PERP",
+        &flow,
+        &sweep,
+        &markout,
+        &empty_liquidation_state(7_200_000),
+        &old,
+        &["binance".into()],
+        7_202_000,
+        Some(&hour),
+    );
+    assert!(
+        report
+            .signals
+            .iter()
+            .all(|s| s.signal_type != ToxicSignalType::ShortBiasToxicFlow),
+        "expired absorption cannot be revived by WallUpdated"
+    );
+}
+
+fn assert_raw_report_passes_gate(
+    report: &btc_toxic_flow_monitor_rs::types::toxic_signal::ToxicSignalRecentResponse,
+) {
+    use btc_toxic_flow_monitor_rs::{
+        api::toxic_signal_ws_routes::build_ws_snapshot_with_authoritative_state,
+        toxicity::{
+            toxic_governance_ledger_service::toxic_governance_ledger_summary,
+            toxic_markout_service::toxic_markout_recent,
+            toxic_quality_scorecard_service::toxic_quality_scorecard_summary,
+            toxic_replay_service::replay_recent,
+            toxic_signal_inbox::build_toxic_signal_inbox_recent,
+            toxic_weight_recommendation_service::toxic_weight_recommendation_summary,
+        },
+    };
+    let _environment = quality_gate_environment();
+    let inbox = build_toxic_signal_inbox_recent(
+        "BTC-PERP",
+        report,
+        &replay_recent("BTC-PERP", report),
+        &toxic_markout_recent("BTC-PERP", report, |_| None, |_| vec![]),
+        &toxic_quality_scorecard_summary("BTC-PERP", report, |_| None, |_| vec![]),
+        &toxic_weight_recommendation_summary("BTC-PERP", report, |_| None, |_| vec![]),
+        &toxic_governance_ledger_summary(Some("BTC-PERP")),
+    );
+    let ws = build_ws_snapshot_with_authoritative_state(&inbox, None, None, true);
+    let item = ws
+        .signals
+        .iter()
+        .find(|s| s.detector == "short_bias_toxic_flow")
+        .unwrap();
+    assert!(item.discord_alert.auto_eligible, "{:?}", item.discord_alert);
+    assert_eq!(item.discord_alert.reason, "passed");
+}
+
+static QUALITY_GATE_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+struct QualityGateEnvironment {
+    previous: Vec<(&'static str, Option<String>)>,
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+impl Drop for QualityGateEnvironment {
+    fn drop(&mut self) {
+        for (key, value) in &self.previous {
+            if let Some(value) = value {
+                std::env::set_var(key, value);
+            } else {
+                std::env::remove_var(key);
+            }
+        }
+    }
+}
+fn quality_gate_environment() -> QualityGateEnvironment {
+    let lock = QUALITY_GATE_ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let settings = [
+        ("SHORT_TOXIC_ALERT_MIN_SCORE", "80"),
+        ("SHORT_TOXIC_ALERT_MIN_CONFIDENCE", "70"),
+        ("SHORT_TOXIC_ALERT_MIN_DATA_QUALITY", "70"),
+        ("SHORT_TOXIC_DISCORD_AUTO_PUSH_ENABLED", "true"),
+        (
+            "SHORT_TOXIC_DISCORD_WEBHOOK_URL",
+            "https://discord.com/api/webhooks/1/test",
+        ),
+        ("DRY_RUN", "false"),
+    ];
+    let previous: Vec<_> = settings
+        .iter()
+        .map(|(k, _)| (*k, std::env::var(k).ok()))
+        .collect();
+    for (k, v) in settings {
+        std::env::set_var(k, v);
+    }
+    QualityGateEnvironment {
+        previous,
+        _lock: lock,
+    }
+}

@@ -6,7 +6,9 @@ import PageErrorBoundary from "./components/PageErrorBoundary.jsx";
 import PageShellSkeleton from "./components/PageShellSkeleton.jsx";
 import "./index.css";
 import "./styles/control-room.css";
-import "./styles/instrument-desk.css";
+import "./styles/silver-console.css";
+import "./styles/pressure-field.css";
+import "./styles/data-stream.css";
 
 const rootElement = document.getElementById("root");
 

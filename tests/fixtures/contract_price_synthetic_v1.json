@@ -1,0 +1,1277 @@
+{
+  "classification": "SYNTHETIC_ENGINEERING_FIXTURE_NOT_NATURAL_OR_DELIVERED",
+  "venue": "binance",
+  "market": "perp",
+  "providerSymbol": "BTCUSDT",
+  "runId": "synthetic-run-v1",
+  "epoch": 1,
+  "windowStartMs": 100000,
+  "windowEndMs": 160000,
+  "cutoffMs": 175000,
+  "sampleCommitWitnessAtMs": 170001,
+  "confirmationCallbackAtMs": 170003,
+  "activationFenceMs": 175000,
+  "returnConvention": "simple_bps",
+  "priceEligibility": "validated_aggtrade_including_zero_normal_quantity",
+  "raw": [
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 1,
+          "E": 100001,
+          "T": 100000,
+          "p": "100000.0",
+          "q": "100",
+          "nq": "0",
+          "m": false
+        }
+      },
+      "receivedAtMs": 100002,
+      "observedAtMs": 100003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 2,
+          "E": 100002,
+          "T": 100001,
+          "p": "100001",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 100003,
+      "observedAtMs": 100004,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 3,
+          "E": 101001,
+          "T": 101000,
+          "p": "100001.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 101002,
+      "observedAtMs": 101003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 5,
+          "E": 102001,
+          "T": 102000,
+          "p": "100003.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 102002,
+      "observedAtMs": 102003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 7,
+          "E": 103001,
+          "T": 103000,
+          "p": "100005.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 103002,
+      "observedAtMs": 103003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 9,
+          "E": 104001,
+          "T": 104000,
+          "p": "100006.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 104002,
+      "observedAtMs": 104003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 11,
+          "E": 105001,
+          "T": 105000,
+          "p": "100008.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 105002,
+      "observedAtMs": 105003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 13,
+          "E": 106001,
+          "T": 106000,
+          "p": "100010.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 106002,
+      "observedAtMs": 106003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 15,
+          "E": 107001,
+          "T": 107000,
+          "p": "100011.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 107002,
+      "observedAtMs": 107003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 17,
+          "E": 108001,
+          "T": 108000,
+          "p": "100013.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 108002,
+      "observedAtMs": 108003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 19,
+          "E": 109001,
+          "T": 109000,
+          "p": "100015.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 109002,
+      "observedAtMs": 109003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 21,
+          "E": 110001,
+          "T": 110000,
+          "p": "100016.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 110002,
+      "observedAtMs": 110003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 23,
+          "E": 111001,
+          "T": 111000,
+          "p": "100018.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 111002,
+      "observedAtMs": 111003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 25,
+          "E": 112001,
+          "T": 112000,
+          "p": "100020.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 112002,
+      "observedAtMs": 112003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 27,
+          "E": 113001,
+          "T": 113000,
+          "p": "100021.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 113002,
+      "observedAtMs": 113003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 29,
+          "E": 114001,
+          "T": 114000,
+          "p": "100023.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 114002,
+      "observedAtMs": 114003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 31,
+          "E": 115001,
+          "T": 115000,
+          "p": "100025.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 115002,
+      "observedAtMs": 115003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 33,
+          "E": 116001,
+          "T": 116000,
+          "p": "100026.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 116002,
+      "observedAtMs": 116003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 35,
+          "E": 117001,
+          "T": 117000,
+          "p": "100028.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 117002,
+      "observedAtMs": 117003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 37,
+          "E": 118001,
+          "T": 118000,
+          "p": "100030.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 118002,
+      "observedAtMs": 118003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 39,
+          "E": 119001,
+          "T": 119000,
+          "p": "100031.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 119002,
+      "observedAtMs": 119003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 41,
+          "E": 120001,
+          "T": 120000,
+          "p": "100033.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 120002,
+      "observedAtMs": 120003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 43,
+          "E": 121001,
+          "T": 121000,
+          "p": "100035.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 121002,
+      "observedAtMs": 121003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 45,
+          "E": 122001,
+          "T": 122000,
+          "p": "100036.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 122002,
+      "observedAtMs": 122003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 47,
+          "E": 123001,
+          "T": 123000,
+          "p": "100038.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 123002,
+      "observedAtMs": 123003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 49,
+          "E": 124001,
+          "T": 124000,
+          "p": "100040.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 124002,
+      "observedAtMs": 124003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 51,
+          "E": 125001,
+          "T": 125000,
+          "p": "100041.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 125002,
+      "observedAtMs": 125003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 53,
+          "E": 126001,
+          "T": 126000,
+          "p": "100043.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 126002,
+      "observedAtMs": 126003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 55,
+          "E": 127001,
+          "T": 127000,
+          "p": "100045.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 127002,
+      "observedAtMs": 127003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 57,
+          "E": 128001,
+          "T": 128000,
+          "p": "100046.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 128002,
+      "observedAtMs": 128003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 59,
+          "E": 129001,
+          "T": 129000,
+          "p": "100048.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 129002,
+      "observedAtMs": 129003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 61,
+          "E": 130001,
+          "T": 130000,
+          "p": "100050.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 130002,
+      "observedAtMs": 130003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 63,
+          "E": 131001,
+          "T": 131000,
+          "p": "100051.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 131002,
+      "observedAtMs": 131003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 65,
+          "E": 132001,
+          "T": 132000,
+          "p": "100053.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 132002,
+      "observedAtMs": 132003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 67,
+          "E": 133001,
+          "T": 133000,
+          "p": "100055.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 133002,
+      "observedAtMs": 133003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 69,
+          "E": 134001,
+          "T": 134000,
+          "p": "100056.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 134002,
+      "observedAtMs": 134003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 71,
+          "E": 135001,
+          "T": 135000,
+          "p": "100058.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 135002,
+      "observedAtMs": 135003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 73,
+          "E": 136001,
+          "T": 136000,
+          "p": "100060.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 136002,
+      "observedAtMs": 136003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 75,
+          "E": 137001,
+          "T": 137000,
+          "p": "100061.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 137002,
+      "observedAtMs": 137003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 77,
+          "E": 138001,
+          "T": 138000,
+          "p": "100063.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 138002,
+      "observedAtMs": 138003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 79,
+          "E": 139001,
+          "T": 139000,
+          "p": "100065.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 139002,
+      "observedAtMs": 139003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 81,
+          "E": 140001,
+          "T": 140000,
+          "p": "100066.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 140002,
+      "observedAtMs": 140003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 83,
+          "E": 141001,
+          "T": 141000,
+          "p": "100068.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 141002,
+      "observedAtMs": 141003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 85,
+          "E": 142001,
+          "T": 142000,
+          "p": "100070.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 142002,
+      "observedAtMs": 142003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 87,
+          "E": 143001,
+          "T": 143000,
+          "p": "100071.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 143002,
+      "observedAtMs": 143003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 89,
+          "E": 144001,
+          "T": 144000,
+          "p": "100073.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 144002,
+      "observedAtMs": 144003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 91,
+          "E": 145001,
+          "T": 145000,
+          "p": "100075.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 145002,
+      "observedAtMs": 145003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 93,
+          "E": 146001,
+          "T": 146000,
+          "p": "100076.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 146002,
+      "observedAtMs": 146003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 95,
+          "E": 147001,
+          "T": 147000,
+          "p": "100078.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 147002,
+      "observedAtMs": 147003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 97,
+          "E": 148001,
+          "T": 148000,
+          "p": "100080.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 148002,
+      "observedAtMs": 148003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 99,
+          "E": 149001,
+          "T": 149000,
+          "p": "100081.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 149002,
+      "observedAtMs": 149003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 101,
+          "E": 150001,
+          "T": 150000,
+          "p": "100083.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 150002,
+      "observedAtMs": 150003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 103,
+          "E": 151001,
+          "T": 151000,
+          "p": "100085.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 151002,
+      "observedAtMs": 151003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 105,
+          "E": 152001,
+          "T": 152000,
+          "p": "100086.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 152002,
+      "observedAtMs": 152003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 107,
+          "E": 153001,
+          "T": 153000,
+          "p": "100088.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 153002,
+      "observedAtMs": 153003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 109,
+          "E": 154001,
+          "T": 154000,
+          "p": "100090.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 154002,
+      "observedAtMs": 154003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 111,
+          "E": 155001,
+          "T": 155000,
+          "p": "100091.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 155002,
+      "observedAtMs": 155003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 113,
+          "E": 156001,
+          "T": 156000,
+          "p": "100093.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 156002,
+      "observedAtMs": 156003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 115,
+          "E": 157001,
+          "T": 157000,
+          "p": "100095.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 157002,
+      "observedAtMs": 157003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 117,
+          "E": 158001,
+          "T": 158000,
+          "p": "100096.66666666667",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 158002,
+      "observedAtMs": 158003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 119,
+          "E": 159001,
+          "T": 159000,
+          "p": "100098.33333333333",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 159002,
+      "observedAtMs": 159003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    },
+    {
+      "payload": {
+        "stream": "btcusdt@aggTrade",
+        "data": {
+          "e": "aggTrade",
+          "s": "BTCUSDT",
+          "a": 121,
+          "E": 160001,
+          "T": 160000,
+          "p": "100100.0",
+          "q": "100",
+          "nq": "10",
+          "m": false
+        }
+      },
+      "receivedAtMs": 160002,
+      "observedAtMs": 160003,
+      "epoch": 1,
+      "runId": "synthetic-run-v1"
+    }
+  ],
+  "gaps": [],
+  "composite": {
+    "source": "monitor_btc_composite_mid",
+    "start": {
+      "price": 100000,
+      "sourceAtMs": 100000,
+      "receivedAtMs": 100010
+    },
+    "end": {
+      "price": 100100,
+      "sourceAtMs": 160000,
+      "receivedAtMs": 160010
+    },
+    "flow": {
+      "buyUsd": 8000000,
+      "sellUsd": 2000000,
+      "knownAtMs": 160010
+    }
+  }
+}

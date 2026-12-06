@@ -158,7 +158,14 @@ pub async fn notify_spot_whale_discord(
         return outcome(false, false, settings.dry_run, "disabled", None, None);
     }
     if settings.btc_only && !signal.symbol.eq_ignore_ascii_case("BTC") {
-        return outcome(false, false, settings.dry_run, "symbol_filtered", None, None);
+        return outcome(
+            false,
+            false,
+            settings.dry_run,
+            "symbol_filtered",
+            None,
+            None,
+        );
     }
     let btc_threshold_match = btc_net_direction_threshold_match(
         &signal.symbol,
@@ -208,10 +215,9 @@ pub async fn notify_spot_whale_discord(
     if !is_valid_discord_webhook(webhook_url) {
         return outcome(true, false, false, "webhook_invalid", None, Some(payload));
     }
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_millis(settings.timeout_ms))
-        .build()
-    {
+    let client = match crate::alerts::discord_delivery::DiscordDeliveryClient::new(
+        Duration::from_millis(settings.timeout_ms),
+    ) {
         Ok(client) => client,
         Err(_) => {
             return outcome(
@@ -224,10 +230,12 @@ pub async fn notify_spot_whale_discord(
             )
         }
     };
+    let delivery_payload =
+        crate::alerts::discord_mentions::prepare_discord_delivery(payload.clone(), true);
     let mut last_error = "send_failed".to_string();
     for _ in 0..settings.max_attempts {
-        match client.post(webhook_url).json(&payload).send().await {
-            Ok(response) if response.status().is_success() => {
+        match client.send(webhook_url, &delivery_payload).await {
+            Ok(_) => {
                 cooldown_store.record_sent(signal, now);
                 tracing::info!(
                     target: LOG_TARGET,
@@ -237,14 +245,14 @@ pub async fn notify_spot_whale_discord(
                 );
                 return outcome(true, true, false, "sent", Some(now), Some(payload));
             }
-            Ok(response) => {
-                last_error = format!("http_status_{}", response.status().as_u16());
-                if response.status().as_u16() == 429 {
+            Err(error) => {
+                last_error = error.to_string();
+                if !error.retryable()
+                    || error
+                        == crate::alerts::discord_delivery::DiscordDeliveryError::HttpStatus(429)
+                {
                     break;
                 }
-            }
-            Err(error) => {
-                last_error = classify_request_error(&error);
             }
         }
     }
@@ -257,18 +265,6 @@ fn btc_net_direction_threshold_match(symbol: &str, net_volume_base: f64, thresho
         && threshold.is_finite()
         && threshold > 0.0
         && net_volume_base.abs() > threshold
-}
-
-fn classify_request_error(error: &reqwest::Error) -> String {
-    if error.is_timeout() {
-        "timeout".to_string()
-    } else if error.is_connect() {
-        "connect_failed".to_string()
-    } else if error.is_request() {
-        "request_failed".to_string()
-    } else {
-        "send_failed".to_string()
-    }
 }
 
 pub fn build_spot_whale_discord_payload(signal: &SpotWhaleSignal) -> Value {
@@ -360,14 +356,7 @@ fn cooldown_key(signal: &SpotWhaleSignal) -> SpotWhaleDiscordCooldownKey {
 }
 
 fn is_valid_discord_webhook(value: &str) -> bool {
-    url::Url::parse(value)
-        .ok()
-        .filter(|url| url.scheme() == "https")
-        .and_then(|url| {
-            url.host_str()
-                .map(|host| host == "discord.com" || host == "discordapp.com")
-        })
-        .unwrap_or(false)
+    crate::alerts::discord_delivery::validate_webhook_url(value).is_ok()
 }
 
 fn severity_label(severity: SpotWhaleSeverity) -> &'static str {

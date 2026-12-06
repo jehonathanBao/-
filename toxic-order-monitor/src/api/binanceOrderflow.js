@@ -1,34 +1,56 @@
 import axios from "axios";
 
-const ORDERFLOW_REQUEST_TIMEOUT_MS = 3_000;
+// Allow a public-network response to finish while first-visit assets download.
+const ORDERFLOW_REQUEST_TIMEOUT_MS = 8_000;
+const PUBLIC_FALLBACK_TIMEOUT_MS = 3_000;
 const EFFECTIVE_REQUEST_TIMEOUT_MS = import.meta.env?.MODE === "test" ? 50 : ORDERFLOW_REQUEST_TIMEOUT_MS;
 
-export async function fetchBinanceOrderflow({ symbol = "BTCUSDT", interval = "1h", limit = 50 } = {}) {
+export async function fetchBinanceOrderflow({ symbol = "BTCUSDT", interval = "1h", limit = 50, startTime, endTime, signal } = {}) {
+  if (signal?.aborted) throw cancelledRequest();
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort, { once: true });
   const params = { symbol, interval, limit };
+  if (Number.isFinite(startTime)) params.startTime = startTime;
+  if (Number.isFinite(endTime)) params.endTime = endTime;
+  const bootstrap = globalThis.window?.__velaInitialMarket;
+  const initial = bootstrap && !bootstrap.done && bootstrap.symbol === symbol && bootstrap.interval === interval && bootstrap.limit === limit
+    && startTime == null && endTime == null && Number.isFinite(bootstrap.startedAt) && Date.now() - bootstrap.startedAt >= 0
+    && Date.now() - bootstrap.startedAt < 15000 && typeof bootstrap.promise?.then === 'function' ? bootstrap : null;
   try {
     const response = await withTimeout(
-      axios.get("/api/binance/orderflow", { params }),
+      initial ? initial.promise.then(data => ({ data })) : axios.get("/api/binance/orderflow", { params, signal: controller.signal, timeout: EFFECTIVE_REQUEST_TIMEOUT_MS }),
       EFFECTIVE_REQUEST_TIMEOUT_MS,
+      controller,
     );
+    if (initial) initial.done = true;
     return normalizeBinanceOrderflow(response.data);
   } catch (error) {
+    if (signal?.aborted) throw cancelledRequest();
     // Keep the chart useful when the monitor database is locked, compacting,
     // or has no retained flow rows. The fallback intentionally contains no
     // buy/sell fields, so the UI keeps OHLC while hiding Delta metrics.
-    return fetchPublicBinanceKlines(params, error);
+    return await fetchPublicBinanceKlines(params, error, signal);
+  } finally {
+    signal?.removeEventListener('abort', abort);
   }
 }
 
-async function fetchPublicBinanceKlines({ symbol, interval, limit }, originalError) {
+async function fetchPublicBinanceKlines({ symbol, interval, limit, startTime, endTime }, originalError, signal) {
+  if (signal?.aborted) throw cancelledRequest();
   // Tests must remain hermetic. The public fallback is a production-only
   // resilience path; a failed mocked API request must never reach Binance.
   if (import.meta.env?.MODE === "test") {
     throw originalError;
   }
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), EFFECTIVE_REQUEST_TIMEOUT_MS);
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  const timer = window.setTimeout(() => controller.abort(), PUBLIC_FALLBACK_TIMEOUT_MS);
   try {
     const query = new URLSearchParams({ symbol, interval, limit: String(limit) });
+    if (Number.isFinite(startTime)) query.set("startTime", String(startTime));
+    if (Number.isFinite(endTime)) query.set("endTime", String(endTime));
     const response = await fetch(`https://fapi.binance.com/fapi/v1/klines?${query}`, {
       signal: controller.signal,
       headers: { Accept: "application/json" },
@@ -61,23 +83,37 @@ async function fetchPublicBinanceKlines({ symbol, interval, limit }, originalErr
       })),
     });
   } catch (fallbackError) {
+    if (signal?.aborted) throw cancelledRequest();
     fallbackError.cause = originalError;
     throw fallbackError;
   } finally {
     window.clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
   }
 }
 
-function withTimeout(promise, timeoutMs) {
+function cancelledRequest() {
+  return Object.assign(new Error('Market request cancelled'), { code: 'ERR_CANCELED' });
+}
+
+function withTimeout(promise, timeoutMs, controller) {
   let timer;
+  let onAbort;
   const timeout = new Promise((_, reject) => {
+    onAbort = () => reject(cancelledRequest());
+    controller.signal.addEventListener('abort', onAbort, { once: true });
+    if (controller.signal.aborted) onAbort();
     timer = window.setTimeout(() => {
       const error = new Error(`订单流接口超过 ${timeoutMs}ms 未响应`);
       error.code = "ERR_ORDERFLOW_TIMEOUT";
       reject(error);
+      controller.abort();
     }, timeoutMs);
   });
-  return Promise.race([promise, timeout]).finally(() => window.clearTimeout(timer));
+  return Promise.race([promise, timeout]).finally(() => {
+    window.clearTimeout(timer);
+    controller.signal.removeEventListener('abort', onAbort);
+  });
 }
 
 export function normalizeBinanceOrderflow(payload = {}) {
@@ -104,24 +140,29 @@ function normalizeBinanceCandle(candle = {}) {
     close: Number(candle.close || 0),
     volumeBase: Number(candle.volumeBase || 0),
     volumeQuote: Number(candle.volumeQuote || 0),
-    buyBase: Number(candle.buyBase || 0),
-    sellBase: Number(candle.sellBase || 0),
-    buyQuote: Number(candle.buyQuote || 0),
-    sellQuote: Number(candle.sellQuote || 0),
-    deltaBase: Number(candle.deltaBase || 0),
-    deltaQuote: Number(candle.deltaQuote || 0),
-    deltaPct: Number(candle.deltaPct || 0),
+    buyBase: optionalNumber(candle.buyBase),
+    sellBase: optionalNumber(candle.sellBase),
+    buyQuote: optionalNumber(candle.buyQuote),
+    sellQuote: optionalNumber(candle.sellQuote),
+    deltaBase: optionalNumber(candle.deltaBase),
+    deltaQuote: optionalNumber(candle.deltaQuote),
+    deltaPct: optionalNumber(candle.deltaPct),
     tradeCount: Number(candle.tradeCount || 0),
     closed: candle.closed !== false,
-    vpin: Number.isFinite(Number(candle.vpin)) ? Number(candle.vpin) : null,
-    vpinZscore: Number.isFinite(Number(candle.vpinZscore)) ? Number(candle.vpinZscore) : null,
-    vpinPercentile: Number.isFinite(Number(candle.vpinPercentile)) ? Number(candle.vpinPercentile) : null,
+    deltaStale: candle.deltaStale === true,
+    vpin: optionalNumber(candle.vpin),
+    vpinZscore: optionalNumber(candle.vpinZscore),
+    vpinPercentile: optionalNumber(candle.vpinPercentile),
     vpinSpike: candle.vpinSpike === true,
     vpinHigh: candle.vpinHigh === true,
     vpinExtreme: candle.vpinExtreme === true,
-    tofVolumeBtc: Number.isFinite(Number(candle.tofVolumeBtc)) ? Number(candle.tofVolumeBtc) : null,
+    tofVolumeBtc: optionalNumber(candle.tofVolumeBtc),
     tofSeverity: candle.tofSeverity || null,
     tofAlert: candle.tofAlert === true,
     tofReasons: Array.isArray(candle.tofReasons) ? candle.tofReasons : [],
   };
+}
+
+function optionalNumber(value) {
+  return value == null || value === "" || typeof value === "boolean" || !Number.isFinite(Number(value)) ? null : Number(value);
 }

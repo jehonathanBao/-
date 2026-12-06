@@ -1235,6 +1235,12 @@ pub struct ContractWhaleSignalSnapshot {
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContractWhaleEventLifecycle {
+    /// Earliest covered raw window; independent from the winning peak snapshot.
+    #[serde(default)]
+    pub flow_start_time: i64,
+    /// Sum of actual USD amounts in distinct public trade buckets, never a price conversion.
+    #[serde(default)]
+    pub unique_turnover_notional_usd: Option<f64>,
     #[serde(default)]
     pub event_id: String,
     #[serde(default)]
@@ -1386,6 +1392,9 @@ pub struct ContractWhaleSignal {
     pub impact_grade_version: Option<String>,
     #[serde(default)]
     pub impact_reason_codes: Vec<String>,
+    /// Persisted evidence from the same canonical assessment as the grade.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impact_evidence: Option<super::impact_grade::ImpactGradeEvidence>,
     /// Immutable V4.1 T0 forecast snapshot, populated by API decoration as
     /// soon as the event row is durable. It is separate from later outcomes.
     #[serde(default)]

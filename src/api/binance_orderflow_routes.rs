@@ -19,7 +19,10 @@ use crate::{
     normalizers::trade::now_ms,
     storage::binance_orderflow_repo::BinanceOrderflowDeltaCacheRow,
     storage::contract_whale_repo::ContractWhaleRepo,
-    types::{toxic::ToxicSeverity, vpin::VpinBucket},
+    types::{
+        toxic::{ToxicEvent, ToxicSeverity},
+        vpin::{VpinBucket, VpinState},
+    },
 };
 
 const BINANCE_FUTURES_KLINES_URL: &str = "https://fapi.binance.com/fapi/v1/klines";
@@ -161,7 +164,12 @@ pub async fn binance_orderflow_route(
             as_of_ms,
         );
         maybe_purge_delta_cache(&overlay_state, as_of_ms);
-        merge_tof_overlay(&overlay_state, &overlay_interval, &mut candles);
+        merge_tof_overlay(
+            &overlay_state,
+            &overlay_symbol,
+            &overlay_interval,
+            &mut candles,
+        );
         (monitor_flow_candles, candles)
     })
     .await;
@@ -274,6 +282,19 @@ fn merge_monitor_flow(
     candles: &mut [BinanceOrderflowCandle],
     as_of_ms: i64,
 ) -> usize {
+    let Some(store) = state.contract_whale_store() else {
+        return 0;
+    };
+    merge_monitor_flow_from_store(&store, symbol, interval, candles, as_of_ms)
+}
+
+fn merge_monitor_flow_from_store(
+    store: &crate::storage::SqliteStore,
+    symbol: &str,
+    interval: &str,
+    candles: &mut [BinanceOrderflowCandle],
+    as_of_ms: i64,
+) -> usize {
     let Some(interval_ms) = interval_millis(interval) else {
         return 0;
     };
@@ -281,9 +302,6 @@ fn merge_monitor_flow(
         return 0;
     };
     let base_symbol = symbol.trim_end_matches("USDT");
-    let Some(store) = state.contract_whale_store() else {
-        return 0;
-    };
     let cached = store
         .list_binance_orderflow_delta_cache(
             symbol,
@@ -299,27 +317,16 @@ fn merge_monitor_flow(
         .into_iter()
         .map(|row| (row.candle_time, row))
         .collect::<HashMap<_, _>>();
-    let flow_from = candles
-        .iter()
-        .filter(|candle| {
-            !candle.closed
-                || cached_by_candle
-                    .get(&candle.time)
-                    .is_none_or(|row| !volumes_match(row.volume_base, candle.volume_base))
-        })
-        .map(|candle| candle.time)
-        .min();
-    let buckets = match flow_from
-        .map(|from_ts| store.list_contract_flow_buckets_between(base_symbol, from_ts, as_of_ms))
-        .transpose()
-    {
-        Ok(Some(buckets)) => buckets,
-        Ok(None) => Vec::new(),
-        Err(error) => {
-            tracing::debug!(symbol, error = %error, "binance orderflow monitor flow unavailable");
-            return 0;
+    let mut buckets = Vec::new();
+    for (from_ts, to_ts) in monitor_flow_ranges(candles, &cached_by_candle, as_of_ms) {
+        match store.list_contract_flow_buckets_between(base_symbol, from_ts, to_ts) {
+            Ok(rows) => buckets.extend(rows),
+            Err(error) => {
+                tracing::debug!(symbol, error = %error, "binance orderflow monitor flow unavailable");
+                return 0;
+            }
         }
-    };
+    }
     let mut by_candle = HashMap::<i64, MonitorFlowAccumulator>::new();
     for bucket in buckets {
         if !bucket.exchange.eq_ignore_ascii_case("binance") {
@@ -391,6 +398,37 @@ fn merge_monitor_flow(
     merged
 }
 
+fn monitor_flow_ranges(
+    candles: &[BinanceOrderflowCandle],
+    cached_by_candle: &HashMap<i64, BinanceOrderflowDeltaCacheRow>,
+    as_of_ms: i64,
+) -> Vec<(i64, i64)> {
+    // Binance rows are chronological. Recheck holes on every request so late
+    // monitor data can recover, while skipping completed, validated cache hits.
+    let mut ranges: Vec<(i64, i64)> = Vec::new();
+    for candle in candles {
+        if candle.closed
+            && cached_by_candle
+                .get(&candle.time)
+                .is_some_and(|row| volumes_match(row.volume_base, candle.volume_base))
+        {
+            continue;
+        }
+        let end = candle.close_time.min(as_of_ms);
+        if candle.time > end {
+            continue;
+        }
+        if let Some(last) = ranges.last_mut() {
+            if candle.time <= last.1.saturating_add(1) {
+                last.1 = last.1.max(end);
+                continue;
+            }
+        }
+        ranges.push((candle.time, end));
+    }
+    ranges
+}
+
 fn apply_cached_flow(candle: &mut BinanceOrderflowCandle, row: &BinanceOrderflowDeltaCacheRow) {
     candle.buy_base = row.buy_base;
     candle.sell_base = row.sell_base;
@@ -435,10 +473,12 @@ fn refresh_delta(candle: &mut BinanceOrderflowCandle) {
     };
 }
 
-fn merge_tof_overlay(state: &AppState, interval: &str, candles: &mut [BinanceOrderflowCandle]) {
-    let Some(interval_ms) = interval_millis(interval) else {
-        return;
-    };
+fn merge_tof_overlay(
+    state: &AppState,
+    symbol: &str,
+    interval: &str,
+    candles: &mut [BinanceOrderflowCandle],
+) {
     let vpin_state = state.vpin_state();
     // Prefer the persisted bucket history so a backend restart does not make
     // every K-line lose its VPIN overlay during the warm-up window.
@@ -447,9 +487,43 @@ fn merge_tof_overlay(state: &AppState, interval: &str, candles: &mut [BinanceOrd
         .lookback_buckets
         .saturating_mul(8)
         .max(500);
-    let mut buckets = state
+    let buckets = state
         .recent_vpin_buckets(history_limit)
-        .unwrap_or(vpin_state.recent_buckets);
+        .unwrap_or_else(|_| vpin_state.recent_buckets.clone());
+    merge_tof_observations(
+        symbol,
+        interval,
+        candles,
+        &vpin_state,
+        buckets,
+        state.toxic_state().recent_events,
+    );
+}
+
+fn merge_tof_observations(
+    symbol: &str,
+    interval: &str,
+    candles: &mut [BinanceOrderflowCandle],
+    vpin_state: &VpinState,
+    mut buckets: Vec<VpinBucket>,
+    events: Vec<ToxicEvent>,
+) {
+    let Some(interval_ms) = interval_millis(interval) else {
+        return;
+    };
+    let Ok(requested_symbol) = canonical_symbol(Some(symbol)) else {
+        return;
+    };
+    let matches_symbol = |observed: &str| {
+        canonical_symbol(Some(observed)).is_ok_and(|value| value == requested_symbol)
+    };
+    // A different market's live state and persisted buckets are not evidence
+    // for this chart. Leave the overlay unavailable until its own data exists.
+    if !matches_symbol(&vpin_state.symbol) {
+        buckets.clear();
+    } else {
+        buckets.retain(|bucket| matches_symbol(&bucket.symbol));
+    }
     buckets.sort_by_key(|bucket| bucket.end_ts);
     let lookback = vpin_state.metrics.lookback_buckets.max(2);
     let min_buckets = vpin_state.metrics.min_buckets.max(2);
@@ -523,8 +597,10 @@ fn merge_tof_overlay(state: &AppState, interval: &str, candles: &mut [BinanceOrd
         candle.vpin_high = high;
         candle.vpin_extreme = extreme;
     }
-    let toxic_state = state.toxic_state();
-    for event in toxic_state.recent_events {
+    for event in events
+        .into_iter()
+        .filter(|event| matches_symbol(&event.symbol))
+    {
         let key = event.ts - event.ts.rem_euclid(interval_ms);
         if let Some(candle) = candles.iter_mut().find(|candle| candle.time == key) {
             let replace = candle
@@ -729,7 +805,18 @@ fn error_response(status: StatusCode, message: String) -> axum::response::Respon
 
 #[cfg(test)]
 mod tests {
-    use super::{canonical_symbol, parse_kline_row};
+    use super::{
+        canonical_symbol, merge_tof_observations, parse_kline_row, BinanceOrderflowCandle,
+    };
+    use crate::{
+        config::thresholds::VpinParams,
+        toxicity::vpin_bucket_engine::VpinBucketEngine,
+        types::{
+            market::{AggressorSide, NormalizedTrade, Venue},
+            toxic::{ToxicDirection, ToxicEvent, ToxicSeverity},
+            vpin::VpinState,
+        },
+    };
 
     #[test]
     fn canonicalizes_perpetual_symbols() {
@@ -747,5 +834,301 @@ mod tests {
         assert_eq!(candle.delta_base, 2.0);
         assert_eq!(candle.delta_quote, 200.0);
         assert!(candle.closed);
+    }
+
+    fn sparse_candles() -> Vec<BinanceOrderflowCandle> {
+        (0..5)
+            .map(|n| {
+                parse_kline_row(
+                    &serde_json::json!([
+                        n * 60_000,
+                        "100",
+                        "110",
+                        "90",
+                        "105",
+                        "10",
+                        (n + 1) * 60_000 - 1,
+                        "1000",
+                        12,
+                        "6",
+                        "600"
+                    ]),
+                    270_000,
+                )
+                .unwrap()
+            })
+            .collect()
+    }
+
+    fn cache_row(time: i64) -> super::BinanceOrderflowDeltaCacheRow {
+        super::BinanceOrderflowDeltaCacheRow {
+            symbol: "BTCUSDT".into(),
+            interval: "1m".into(),
+            candle_time: time,
+            close_time: time + 59_999,
+            volume_base: 10.0,
+            volume_quote: 1000.0,
+            buy_base: 6.0,
+            sell_base: 4.0,
+            buy_quote: 600.0,
+            sell_quote: 400.0,
+            delta_base: 2.0,
+            delta_quote: 200.0,
+            delta_pct: 20.0,
+            trade_count: 12,
+            computed_at_ms: 270_000,
+        }
+    }
+
+    #[test]
+    fn sparse_flow_queries_skip_cached_middle_and_clip_current_candle() {
+        let candles = sparse_candles();
+        let cache = [60_000, 120_000, 180_000]
+            .into_iter()
+            .map(|t| (t, cache_row(t)))
+            .collect();
+        assert_eq!(
+            super::monitor_flow_ranges(&candles, &cache, 270_000),
+            vec![(0, 59_999), (240_000, 270_000)]
+        );
+    }
+
+    #[test]
+    fn sparse_flow_queries_merge_adjacent_holes_but_stop_at_requested_end() {
+        let mut candles = sparse_candles();
+        candles.truncate(4);
+        let cache = [(120_000, cache_row(120_000))].into_iter().collect();
+        assert_eq!(
+            super::monitor_flow_ranges(&candles, &cache, 900_000),
+            vec![(0, 119_999), (180_000, 239_999)]
+        );
+    }
+
+    #[test]
+    fn sparse_flow_queries_refresh_volume_revisions_and_ignore_future_candles() {
+        let candles = sparse_candles();
+        let mut cache: std::collections::HashMap<_, _> = candles
+            .iter()
+            .map(|c| (c.time, cache_row(c.time)))
+            .collect();
+        assert!(super::monitor_flow_ranges(&candles[..4], &cache, 270_000).is_empty());
+        cache.get_mut(&60_000).unwrap().volume_base = 2.0;
+        assert_eq!(
+            super::monitor_flow_ranges(&candles, &cache, 270_000),
+            vec![(60_000, 119_999), (240_000, 270_000)]
+        );
+        assert!(super::monitor_flow_ranges(&candles[4..], &cache, 100_000).is_empty());
+    }
+
+    #[test]
+    fn sparse_flow_store_preserves_cache_and_recovers_late_and_live_data() {
+        let path =
+            std::env::temp_dir().join(format!("sparse-flow-{}.sqlite", uuid::Uuid::new_v4()));
+        let store = crate::storage::SqliteStore::open(path.to_str().unwrap()).unwrap();
+        store.migrate().unwrap();
+        store
+            .upsert_binance_orderflow_delta_cache(&[
+                cache_row(60_000),
+                cache_row(120_000),
+                cache_row(180_000),
+            ])
+            .unwrap();
+        let insert = |time: i64, buy: f64, sell: f64| {
+            store.with_write_connection(|conn| {
+                conn.execute("INSERT OR REPLACE INTO contract_flow_1s (ts_bucket,exchange,symbol,buy_volume_btc,sell_volume_btc,buy_notional_usd,sell_notional_usd,trade_count) VALUES (?1,'binance','BTC',?2,?3,?2*100,?3*100,12)",rusqlite::params![time,buy,sell])?;
+                Ok(())
+            }).unwrap();
+        };
+        insert(240_000, 8.0, 2.0);
+        let mut candles = sparse_candles();
+        assert_eq!(
+            super::merge_monitor_flow_from_store(&store, "BTCUSDT", "1m", &mut candles, 270_000),
+            4
+        );
+        assert_eq!(
+            candles[0].delta_base, 2.0,
+            "missing flow keeps upstream Delta"
+        );
+        assert_eq!(
+            candles[1].delta_base, 2.0,
+            "cached Delta survives absent raw data"
+        );
+        assert_eq!(candles[4].delta_base, 6.0, "live candle reads new flow");
+        insert(0, 9.0, 1.0);
+        insert(240_000, 7.0, 3.0);
+        let mut later = sparse_candles();
+        assert_eq!(
+            super::merge_monitor_flow_from_store(&store, "BTCUSDT", "1m", &mut later, 270_000),
+            5
+        );
+        assert_eq!(
+            later[0].delta_base, 8.0,
+            "late flow recovers without negative cache"
+        );
+        assert_eq!(later[4].delta_base, 4.0, "live candle is never frozen");
+        // A revised upstream volume invalidates the closed candle cache.
+        insert(0, 15.0, 5.0);
+        later[0].volume_base = 20.0;
+        super::merge_monitor_flow_from_store(&store, "BTCUSDT", "1m", &mut later, 270_000);
+        assert_eq!(later[0].delta_base, 10.0);
+        // An incomplete aggregation must keep upstream values, not manufacture a Delta.
+        insert(0, 1.0, 1.0);
+        let mut incomplete = sparse_candles();
+        incomplete[0].volume_base = 30.0;
+        super::merge_monitor_flow_from_store(&store, "BTCUSDT", "1m", &mut incomplete, 270_000);
+        assert_eq!(incomplete[0].delta_base, 2.0);
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    fn overlay_candles() -> Vec<BinanceOrderflowCandle> {
+        vec![parse_kline_row(
+            &serde_json::json!([
+                60_000, "100", "110", "90", "105", "10", 119_999, "1000", 12, "6", "600"
+            ]),
+            120_000,
+        )
+        .unwrap()]
+    }
+
+    fn observed_vpin() -> VpinState {
+        let mut engine = VpinBucketEngine::new(VpinParams {
+            min_buckets: 2,
+            lookback_buckets: 3,
+            ..VpinParams::default()
+        });
+        for index in 0..3 {
+            engine.on_trade(&NormalizedTrade {
+                venue: Venue::Binance,
+                symbol: "BTC-PERP".into(),
+                ts: 61_000 + index * 1_000,
+                price: 100.0,
+                size_btc: 100.0,
+                size_usd: 10_000.0,
+                aggressor_side: AggressorSide::Buy,
+                trade_id: None,
+            });
+        }
+        engine.get_state(64_000)
+    }
+
+    fn observed_event(symbol: &str, volume: f64) -> ToxicEvent {
+        ToxicEvent {
+            id: format!("{symbol}-fixture"),
+            ts: 64_000,
+            symbol: symbol.into(),
+            direction: ToxicDirection::Buy,
+            severity: ToxicSeverity::Extreme,
+            toxic_volume_btc: volume,
+            threshold_btc: 1_000.0,
+            window_ms: 60_000,
+            leader_venue: Some(Venue::Binance),
+            aggressive_buy_btc: volume,
+            aggressive_sell_btc: 0.0,
+            net_aggressive_btc: volume,
+            abs_aggressive_btc: volume,
+            markout_1s_bps: None,
+            markout_5s_bps: None,
+            sweep_detected: false,
+            liquidity_thin: false,
+            liquidity: None,
+            cross_venue_confirmed: false,
+            vpin_enabled: true,
+            vpin: Some(1.0),
+            vpin_zscore: None,
+            vpin_spike: false,
+            vpin_high: true,
+            vpin_extreme: true,
+            liquidation_enabled: false,
+            nearest_cluster_side: None,
+            cluster_distance_bps: None,
+            cluster_notional_usd: None,
+            cluster_density: None,
+            liq_hunt_pressure: 0.0,
+            liq_cluster_nearby: false,
+            possible_liq_hunt_setup: false,
+            reason_codes: vec![format!("{symbol}-evidence")],
+        }
+    }
+
+    #[test]
+    fn eth_overlay_does_not_borrow_btc_vpin_or_toxic_events() {
+        let state = observed_vpin();
+        let mut candles = overlay_candles();
+        merge_tof_observations(
+            "ETHUSDT",
+            "1m",
+            &mut candles,
+            &state,
+            state.recent_buckets.clone(),
+            vec![observed_event("BTC-PERP", 2_000.0)],
+        );
+        let candle = &candles[0];
+        assert_eq!(candle.vpin, None, "ETH must not display BTC VPIN");
+        assert_eq!(candle.vpin_zscore, None);
+        assert_eq!(candle.vpin_percentile, None);
+        assert!(!candle.vpin_high && !candle.vpin_extreme && !candle.vpin_spike);
+        assert_eq!(candle.tof_volume_btc, None);
+        assert_eq!(candle.tof_severity, None);
+        assert!(!candle.tof_alert);
+        assert!(candle.tof_reasons.is_empty());
+        assert_eq!(candle.delta_base, 2.0, "price and Delta remain intact");
+    }
+
+    #[test]
+    fn btc_overlay_preserves_matching_symbol_aliases() {
+        let state = observed_vpin();
+        let mut candles = overlay_candles();
+        merge_tof_observations(
+            "BTCUSDT",
+            "1m",
+            &mut candles,
+            &state,
+            state.recent_buckets.clone(),
+            vec![observed_event("btc-perp", 2_000.0)],
+        );
+        assert_eq!(candles[0].vpin, Some(1.0));
+        assert!(candles[0].vpin_extreme);
+        assert_eq!(candles[0].tof_volume_btc, Some(2_000.0));
+        assert!(candles[0].tof_alert);
+    }
+
+    #[test]
+    fn foreign_history_bucket_cannot_change_btc_overlay() {
+        let state = observed_vpin();
+        let mut buckets = state.recent_buckets.clone();
+        let mut foreign = buckets.last().unwrap().clone();
+        foreign.symbol = "ETH-PERP".into();
+        foreign.end_ts = 65_000;
+        let venue = foreign.venue_breakdown.get_mut("binance").unwrap();
+        venue.buy_btc = 50.0;
+        venue.sell_btc = 50.0;
+        buckets.push(foreign);
+        let mut candles = overlay_candles();
+        merge_tof_observations("BTCUSDT", "1m", &mut candles, &state, buckets, vec![]);
+        assert_eq!(
+            candles[0].vpin,
+            Some(1.0),
+            "foreign history must not enter the rolling window"
+        );
+    }
+
+    #[test]
+    fn larger_foreign_toxic_event_cannot_replace_btc_event() {
+        let state = observed_vpin();
+        let mut candles = overlay_candles();
+        merge_tof_observations(
+            "BTCUSDT",
+            "1m",
+            &mut candles,
+            &state,
+            state.recent_buckets.clone(),
+            vec![
+                observed_event("BTC-PERP", 2_000.0),
+                observed_event("ETH-PERP", 9_000.0),
+            ],
+        );
+        assert_eq!(candles[0].tof_volume_btc, Some(2_000.0));
+        assert_eq!(candles[0].tof_reasons, vec!["BTC-PERP-evidence"]);
     }
 }

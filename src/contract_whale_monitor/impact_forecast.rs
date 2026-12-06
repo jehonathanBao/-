@@ -20,6 +20,10 @@ use super::{
 };
 
 pub const CONTRACT_WHALE_IMPACT_FORECAST_VERSION: &str = "cwm_impact_v4_1_calibration_v2";
+// This is an event-time cutoff, not proof that data had been durably recorded.
+pub const OUTCOME_AVAILABILITY_POLICY: &str = "evaluated_by_event_v1";
+// The source receive time is a necessary check, not a durable-write witness.
+pub const REFERENCE_AVAILABILITY_POLICY: &str = "received_by_event_v1";
 pub const HORIZONS_SEC: [u64; 4] = [900, 3_600, 14_400, 86_400];
 pub const V4_1_DEFAULT_FEE_BPS: f64 = 6.0;
 pub const V4_1_DEFAULT_SLIPPAGE_BPS: f64 = 4.0;
@@ -55,9 +59,11 @@ pub(super) fn valid_calibration_outcome(
         && HORIZONS_SEC.contains(&outcome.horizon_sec)
         && outcome.event_ts < cutoff_ts
         && maturity <= cutoff_ts
-        // evaluated_at is processing time (possibly a later historical replay),
-        // not the observation cutoff. Corrected outcomes only read through maturity.
+        // Event-time maturity is not enough: an outcome calculated later
+        // cannot be known at the earlier event cutoff. This conservative bound
+        // is necessary, not proof of persisted/available-time replay identity.
         && outcome.evaluated_at >= maturity
+        && outcome.evaluated_at <= cutoff_ts
         && !outcome.episode_id.trim().is_empty()
         && !outcome.event_id.trim().is_empty()
         && outcome.episode_id != current_episode
@@ -213,6 +219,17 @@ pub struct ContractWhaleHorizonOutcome {
     pub entry_price_source: Option<String>,
     #[serde(default)]
     pub end_price_source: Option<String>,
+    /// Price changes are independent of the event's directional hypothesis.
+    /// Negative values retain the actual downward price move.
+    #[serde(default)]
+    pub price_return_bps: Option<f64>,
+    #[serde(default)]
+    pub price_max_excursion_bps: Option<f64>,
+    #[serde(default)]
+    pub price_min_excursion_bps: Option<f64>,
+    /// None identifies legacy payloads where applicability was not recorded.
+    #[serde(default)]
+    pub directional_outcome_applicable: Option<bool>,
     pub signed_markout_bps: Option<f64>,
     pub mfe_bps: Option<f64>,
     pub mae_bps: Option<f64>,
@@ -326,6 +343,10 @@ pub struct ContractWhaleHorizonStats {
 #[serde(rename_all = "camelCase")]
 pub struct ContractWhaleMultiHorizonImpactForecast {
     pub forecast_version: String,
+    #[serde(default)]
+    pub outcome_availability_policy: String,
+    #[serde(default)]
+    pub reference_availability_policy: String,
     pub source_policy: String,
     #[serde(default)]
     pub data_streams: Vec<String>,
@@ -399,8 +420,10 @@ pub struct ContractWhaleMultiHorizonImpactForecast {
     pub signal_severity: String,
     #[serde(default)]
     pub maturity_level: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_prediction_source")]
     pub prediction_source: String,
+    #[serde(default = "uncalibrated_probability_semantics")]
+    pub probability_semantics: String,
     #[serde(default)]
     pub model_weight: f64,
     #[serde(default)]
@@ -419,6 +442,22 @@ pub struct ContractWhaleMultiHorizonImpactForecast {
     pub external_alert_enabled: bool,
     #[serde(default)]
     pub prior_strength: f64,
+}
+
+fn deserialize_prediction_source<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let source = String::deserialize(deserializer)?;
+    Ok(if source == "historical_validated" {
+        "historical_observed".to_string()
+    } else {
+        source
+    })
+}
+
+fn uncalibrated_probability_semantics() -> String {
+    "uncalibrated_observational_estimate".to_string()
 }
 
 pub fn event_id(signal: &ContractWhaleSignal) -> String {
@@ -519,7 +558,20 @@ pub fn evaluate_horizon_outcomes(
                     .reduce(f64::min)
                     .filter(|value| value.is_finite())
             });
-            let complete = markout.is_some();
+            let price_return = |price: f64| {
+                entry_price.and_then(|entry| {
+                    let value = ((price / entry) - 1.0) * 10_000.0;
+                    value.is_finite().then_some(value)
+                })
+            };
+            let price_return_bps = end_price.and_then(price_return);
+            let price_path = path
+                .iter()
+                .filter_map(|price| price_return(*price))
+                .collect::<Vec<_>>();
+            let price_max_excursion_bps = price_path.iter().copied().reduce(f64::max);
+            let price_min_excursion_bps = price_path.iter().copied().reduce(f64::min);
+            let complete = price_return_bps.is_some();
             let structure =
                 structure_break_evidence(&reference_path, signal.ts, target_ts, direction.1);
             let (oi_change_btc, oi_change_pct) =
@@ -591,6 +643,10 @@ pub fn evaluate_horizon_outcomes(
                 end_price,
                 entry_price_source: entry_price_source.clone(),
                 end_price_source,
+                price_return_bps,
+                price_max_excursion_bps,
+                price_min_excursion_bps,
+                directional_outcome_applicable: Some(direction.1 != 0.0),
                 signed_markout_bps: markout,
                 mfe_bps: mfe,
                 mae_bps: mae,
@@ -806,6 +862,8 @@ pub fn build_forecast(
     let invalidation = invalidation_text(&behavior_key, &direction, &trade_plan);
     ContractWhaleMultiHorizonImpactForecast {
         forecast_version: CONTRACT_WHALE_IMPACT_FORECAST_VERSION.to_string(),
+        outcome_availability_policy: OUTCOME_AVAILABILITY_POLICY.to_string(),
+        reference_availability_policy: REFERENCE_AVAILABILITY_POLICY.to_string(),
         source_policy: "binance_only".to_string(),
         data_streams: forecast_data_streams(signal, reference_price_available),
         data_stream_health: forecast_data_stream_health(signal, reference_prices),
@@ -860,7 +918,8 @@ pub fn build_forecast(
         computed_at_ms,
         signal_severity: impact_grade.clone(),
         maturity_level: maturity_state.clone(),
-        prediction_source: "historical_validated".to_string(),
+        prediction_source: "historical_observed".to_string(),
+        probability_semantics: uncalibrated_probability_semantics(),
         model_weight: 0.0,
         sample_weight: if effective_sample_count > 0 { 1.0 } else { 0.0 },
         raw_sample_count: effective_sample_count,
@@ -1337,17 +1396,21 @@ fn market_stream_available(signal: &ContractWhaleSignal, market: ContractWhaleMa
         })
 }
 
+fn reference_observed_by_event(value: &ContractReferencePriceSnapshot, event_ts: i64) -> bool {
+    value.event_time_ms > 0
+        && value.received_at_ms >= value.event_time_ms
+        && value.received_at_ms <= event_ts
+}
+
 fn reference_for_forecast(
     signal: &ContractWhaleSignal,
     reference_prices: &[ContractReferencePriceSnapshot],
 ) -> Option<(f64, String)> {
-    let path = preferred_reference_path(signal, reference_prices, "index", &[]);
-    reference_price_at_or_before(&path, signal.ts, 120_000).or_else(|| {
-        signal
-            .order_price_usd
-            .filter(|value| value.is_finite() && *value > 0.0)
-            .map(|value| (value, "event_vwap".to_string()))
-    })
+    let eligible = reference_prices.iter()
+        .filter(|value| reference_observed_by_event(value, signal.ts))
+        .cloned().collect::<Vec<_>>();
+    let path = preferred_reference_path(signal, &eligible, "index", &[]);
+    reference_price_at_or_before(&path, signal.ts, 120_000)
 }
 
 fn prior_structure_levels(
@@ -1358,6 +1421,7 @@ fn prior_structure_levels(
         .iter()
         .filter(|value| {
             value.exchange == super::types::ContractExchange::Binance
+                && reference_observed_by_event(value, event_ts)
                 && matches!(value.price_source.as_str(), "index" | "mark")
                 && value.event_time_ms < event_ts
                 && value.event_time_ms >= event_ts.saturating_sub(4 * 60 * 60 * 1_000)
@@ -1373,7 +1437,7 @@ fn prior_structure_levels(
 }
 
 fn build_trade_plan(
-    signal: &ContractWhaleSignal,
+    _signal: &ContractWhaleSignal,
     reference_price: Option<f64>,
     (structure_high, structure_low): (Option<f64>, Option<f64>),
     direction: &str,
@@ -1381,10 +1445,12 @@ fn build_trade_plan(
     evidence_complete: bool,
     computed_at_ms: i64,
 ) -> ContractWhaleTradePlan {
-    let event_vwap = signal.order_price_usd.or(reference_price);
-    let event_move = signal.price_move_pct.unwrap_or(0.0).abs() / 100.0;
-    let event_high = event_vwap.map(|price| price * (1.0 + event_move));
-    let event_low = event_vwap.map(|price| price * (1.0 - event_move));
+    // Neither a point-in-time receipt for event VWAP nor observed event
+    // extrema are available here. A synthetic symmetric range is not a high
+    // or low and must not become a confirmation or invalidation boundary.
+    let event_vwap = None;
+    let event_high = None;
+    let event_low = None;
     let bullish = direction == "bullish";
     let confirmation_price = if bullish {
         structure_high.or(event_high)
@@ -1543,6 +1609,7 @@ fn forecast_data_stream_health(
         .iter()
         .filter(|row| {
             row.exchange == super::types::ContractExchange::Binance
+                && reference_observed_by_event(row, signal.ts)
                 && row.symbol.eq_ignore_ascii_case(&signal.symbol)
                 && matches!(row.price_source.as_str(), "mark" | "index")
                 && row.price.is_finite()
@@ -1994,6 +2061,126 @@ mod tests {
     use super::*;
 
     #[test]
+    fn price_outcome_unknown_direction_is_complete_without_directional_claims() {
+        let mut signal = calibration_tests::signal("unknown-price-outcome", 60_000, false);
+        signal.classification_v2.flow_direction = Default::default();
+        let refs = (0..=15)
+            .map(|minute| {
+                let price = match minute {
+                    4 => 98.0,
+                    8 => 103.0,
+                    15 => 101.0,
+                    _ => 100.0,
+                };
+                calibration_tests::reference(60_000 + minute * 60_000, "index", price)
+            })
+            .collect::<Vec<_>>();
+        let outcome = calibration_tests::outcomes(&signal, &refs, 960_000).remove(0);
+
+        assert_eq!(outcome.direction, "unknown");
+        assert_eq!(outcome.state, "complete");
+        assert!(outcome.reference_price_available);
+        assert_eq!(outcome.price_coverage, 1.0);
+        assert!(!outcome.price_data_degraded);
+        assert_eq!(outcome.signed_markout_bps, None);
+        assert_eq!(outcome.mfe_bps, None);
+        assert_eq!(outcome.mae_bps, None);
+        assert_eq!(outcome.follow_through, None);
+        assert_eq!(outcome.structure_break, None);
+        let json = serde_json::to_value(&outcome).unwrap();
+        assert_eq!(json["directionalOutcomeApplicable"], false);
+        for (field, expected) in [
+            ("priceReturnBps", 100.0),
+            ("priceMaxExcursionBps", 300.0),
+            ("priceMinExcursionBps", -200.0),
+        ] {
+            assert!((json[field].as_f64().unwrap() - expected).abs() < 1e-9);
+        }
+        assert!(!valid_calibration_outcome(
+            &outcome,
+            "BTC",
+            1_000_000,
+            "another-episode",
+            "another-event"
+        ));
+    }
+
+    #[test]
+    fn price_outcome_missing_prices_stays_insufficient_for_any_direction() {
+        for unknown in [false, true] {
+            let mut signal = calibration_tests::signal("missing-price-outcome", 60_000, false);
+            if unknown {
+                signal.classification_v2.flow_direction = Default::default();
+            }
+            let outcome = calibration_tests::outcomes(&signal, &[], 960_000).remove(0);
+            assert_eq!(outcome.state, "insufficient_price_data");
+            assert_eq!(outcome.entry_price, None);
+            assert_eq!(outcome.end_price, None);
+            assert_eq!(outcome.signed_markout_bps, None);
+            let json = serde_json::to_value(&outcome).unwrap();
+            assert_eq!(json["directionalOutcomeApplicable"], !unknown);
+            assert!(json["priceReturnBps"].is_null());
+            assert!(json["priceMaxExcursionBps"].is_null());
+            assert!(json["priceMinExcursionBps"].is_null());
+        }
+    }
+
+    #[test]
+    fn price_outcome_directional_controls_preserve_signed_calibration() {
+        for bearish in [false, true] {
+            let outcome = calibration_tests::prior("directional-price-outcome", 60_000, bearish);
+            assert_eq!(outcome.state, "complete");
+            assert!((outcome.signed_markout_bps.unwrap() - 100.0).abs() < 1e-9);
+            assert!((outcome.mfe_bps.unwrap() - 100.0).abs() < 1e-9);
+            assert_eq!(outcome.mae_bps, Some(0.0));
+            assert_eq!(outcome.follow_through, Some(true));
+            assert!(valid_calibration_outcome(
+                &outcome,
+                "BTC",
+                1_000_000,
+                "another-episode",
+                "another-event"
+            ));
+            let json = serde_json::to_value(&outcome).unwrap();
+            assert_eq!(json["directionalOutcomeApplicable"], true);
+            let expected = if bearish { -100.0 } else { 100.0 };
+            assert!((json["priceReturnBps"].as_f64().unwrap() - expected).abs() < 1e-9);
+            assert!(
+                (json["priceMaxExcursionBps"].as_f64().unwrap() - expected.max(0.0)).abs() < 1e-9
+            );
+            assert!(
+                (json["priceMinExcursionBps"].as_f64().unwrap() - expected.min(0.0)).abs() < 1e-9
+            );
+        }
+    }
+
+    #[test]
+    fn price_outcome_legacy_payload_remains_eligible_without_new_fields() {
+        let original = calibration_tests::prior("legacy-price-outcome", 60_000, true);
+        let mut json = serde_json::to_value(&original).unwrap();
+        for field in [
+            "directionalOutcomeApplicable",
+            "priceReturnBps",
+            "priceMaxExcursionBps",
+            "priceMinExcursionBps",
+        ] {
+            json.as_object_mut().unwrap().remove(field);
+        }
+        let restored: ContractWhaleHorizonOutcome = serde_json::from_value(json).unwrap();
+        assert_eq!(restored.signed_markout_bps, original.signed_markout_bps);
+        assert!(valid_calibration_outcome(
+            &restored,
+            "BTC",
+            1_000_000,
+            "another-episode",
+            "another-event"
+        ));
+        let roundtrip = serde_json::to_value(restored).unwrap();
+        assert!(roundtrip["directionalOutcomeApplicable"].is_null());
+        assert!(roundtrip["priceReturnBps"].is_null());
+    }
+
+    #[test]
     fn maturity_caps_are_explicit() {
         assert_eq!(maturity_state(0), "insufficient_data");
         assert_eq!(maturity_state(30), "warming_up");
@@ -2041,6 +2228,10 @@ mod tests {
             end_price: Some(99.0),
             entry_price_source: Some("index".into()),
             end_price_source: Some("index".into()),
+            price_return_bps: None,
+            price_max_excursion_bps: None,
+            price_min_excursion_bps: None,
+            directional_outcome_applicable: None,
             signed_markout_bps: Some(100.0),
             mfe_bps: Some(100.0),
             mae_bps: Some(0.0),
@@ -2095,6 +2286,10 @@ mod tests {
             end_price: Some(99.0),
             entry_price_source: Some("index".into()),
             end_price_source: Some("index".into()),
+            price_return_bps: None,
+            price_max_excursion_bps: None,
+            price_min_excursion_bps: None,
+            directional_outcome_applicable: None,
             signed_markout_bps: Some(100.0),
             mfe_bps: Some(100.0),
             mae_bps: Some(0.0),
